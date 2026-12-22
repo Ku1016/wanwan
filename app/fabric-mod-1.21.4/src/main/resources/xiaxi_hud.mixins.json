@@ -1,0 +1,14 @@
+{
+  "required": true,
+  "package": "xiaxi.hud.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "GuiMixin",
+    "MirrorPacketsMixin",
+    "MirrorInputMixin",
+    "MirrorClicksMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>晚晚 · 離線盲評</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f7f9;color:#182423;font:16px/1.65 system-ui,"Microsoft JhengHei",sans-serif}
+main{max-width:960px;margin:auto;padding:32px 22px}header,footer,nav,.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{margin-bottom:14px;color:#52645f;font-size:14px}progress{display:block;width:100%;height:6px;accent-color:#147764}
+h1{font-size:19px;margin:0;color:#182423}h2{font-size:14px;margin:0 0 12px;color:#47635e}p{margin:5px 0;overflow-wrap:anywhere;white-space:pre-wrap}
+section,article{background:white;border:1px solid #dce4e1;border-radius:14px;padding:22px;margin-top:20px}article{display:flex;flex-direction:column}
+#heard{font-size:21px;font-weight:600}#context{color:#536062;margin-bottom:10px;font-size:15px}
+#pair{display:grid;grid-template-columns:1fr 1fr;gap:18px}article p{font-size:20px;flex:1;min-height:64px}article.chosen{outline:2px solid #147764}
+label{display:inline-flex;align-items:center;font-size:14px;padding:3px 10px 3px 0;color:#495954}input{accent-color:#147764;margin:0 5px 0 0}
+button{cursor:pointer;border:1px solid #cedad6;background:#fff;color:#172d28;border-radius:9px;padding:10px 17px;font:inherit;font-weight:600}
+button:hover{background:#eaf5f0}button:disabled{opacity:.46;cursor:default}button[aria-pressed=true],#save:not(:disabled){background:#116758;color:white;border-color:#116758}
+button:focus-visible{outline:3px solid #b67c11}article button{margin-top:16px}small{display:block;color:#60716d}
+nav{justify-content:center;margin:18px 0 26px}footer{padding-top:18px;border-top:1px solid #dce4e1;margin-bottom:12px}
+@media(max-width:640px){#pair{grid-template-columns:1fr;gap:0}main{padding:16px}article,section{padding:15px;margin-top:12px}article p{min-height:0}}
+</style>
+<main>
+<header><h1>晚晚 · 離線盲評</h1><span id="status" aria-live="polite"></span></header>
+<progress id="progress" aria-label="評分進度"></progress>
+<section><h2 id="where"></h2><div id="context"></div><p id="heard"></p></section>
+<div id="pair"></div>
+<nav aria-label="兩邊同分"><button id="tie">差不多</button><button id="bad">都不好</button></nav>
+<footer><div class="bar"><button id="prev">上一題</button><button id="next">下一題</button></div><button id="save" disabled>下載評分</button></footer>
+<small>請按當時情境評分，沉默也是一種選擇。問題標記可複選。評分只留在本頁，全部完成後請先下載再關閉。</small>
+</main>
+<script>
+const data = /*盲評題組*/null
+const el = id => document.getElementById(id)
+const votes = data.prompts.map(p => ({id:p.id,pick:'',A:[],B:[]}))
+const labels = {understanding:'理解錯',tone:'語氣不自然',person:'認錯人',image:'圖片歸錯人',correction:'糾正後重犯'}
+let pos = 0
+
+function add(parent, tag, text) {
+  const n = document.createElement(tag)
+  n.textContent = text
+  parent.append(n)
+  return n
+}
+
+function refresh() {
+  const done = votes.filter(v => v.pick).length
+  el('status').textContent = '第 ' + (pos+1) + ' / ' + votes.length + ' 題　已評 ' + done
+  el('progress').max = votes.length
+  el('progress').value = done
+  el('save').disabled = done !== votes.length
+  el('prev').disabled = !pos
+  el('next').disabled = pos === votes.length-1
+  for (const k of ['A','B','tie','bad']) {
+    const chosen = votes[pos].pick === k
+    el(k).setAttribute('aria-pressed', String(chosen))
+    el(k).closest('article')?.classList.toggle('chosen', chosen)
+  }
+}
+
+function show() {
+  const q = data.prompts[pos], v = votes[pos]
+  el('where').textContent = q.where === 'group' ? '群聊' : '私訊'
+  el('heard').textContent = q.heard
+  el('context').replaceChildren()
+  for (const m of q.context) add(el('context'),'p', m.speaker+'　'+m.text + m.images.map(p => '〔'+p.id+'，'+p.owner+' 傳的〕').join(''))
+  el('pair').replaceChildren()
+  for (const [i,k] of ['A','B'].entries()) {
+    const x = q.pair[i], box = add(el('pair'),'article','')
+    add(box,'h2','回應 '+k)
+    add(box,'p',x.silent ? '（保持沉默）' : x.said)
+    add(box,'small',[x.target && '回覆 '+x.target,x.person && '人物 '+x.person,x.image && '圖片 '+x.image].filter(Boolean).join('　'))
+    const errors = add(box,'div','')
+    for (const [code,desc] of Object.entries(labels)) {
+      const lab = add(errors,'label',''), check = document.createElement('input')
+      check.type = 'checkbox'
+      check.checked = v[k].includes(code)
+      check.onchange = () => { v[k] = check.checked ? v[k].concat(code) : v[k].filter(c => c !== code) }
+      lab.append(check,desc)
+    }
+    add(box,'button','選 '+k).id = k
+  }
+  for (const k of ['A','B','tie','bad']) el(k).onclick = () => { v.pick = k; refresh() }
+  refresh()
+}
+el('prev').onclick = () => { pos--; show() }
+el('next').onclick = () => { pos++; show() }
+el('save').onclick = () => {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({form:data.form,votes})],{type:'application/json'}))
+  a.download = 'votes.json'
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href),1000)
+}
+show()
+</script>
+</html>

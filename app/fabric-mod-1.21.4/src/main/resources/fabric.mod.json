@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "xiaxi_hud",
+  "version": "${version}",
+  "name": "汀晚 HUD",
+  "description": "在遊戲畫面上顯示汀晚在遊戲裡正在做什麼、上一個動作的結果、背包和記得的地點（讀取 http://127.0.0.1:3010/state）。Minecraft 1.21.4 版。",
+  "authors": ["PlayerExample"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": { "client": ["xiaxi.hud.XiaxiHud"] },
+  "mixins": ["xiaxi_hud.mixins.json"],
+  "depends": { "fabricloader": ">=0.16.0", "minecraft": "~1.21.4", "java": ">=21", "fabric-api": "*" }
+}

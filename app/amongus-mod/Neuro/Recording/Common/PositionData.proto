@@ -1,0 +1,11 @@
+﻿syntax = "proto3";
+option csharp_namespace = "Neuro.Recording.Common";
+
+import "Recording/Common/Vector2.proto";
+
+message PositionData {
+    float TotalDistance = 1;
+    Vector2 NextNodePosition = 2;
+    Vector2 NextNodeOffset = 3; // TODO: Rename to NextNodeDirection
+    repeated Vector2 PathAhead = 4; // 汀晚：路線上前方每 0.5 格一個點離腳底的位移（10 個）；只有她的目標會填，舊的走路模型不看
+}

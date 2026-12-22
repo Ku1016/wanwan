@@ -1,0 +1,40 @@
+# 改寫自 zhx57/SnowLuma 的 docker-compose.yml。此版連接埠僅綁定本機。
+
+
+
+services:
+  snowluma:
+    image: ${SNOWLUMA_IMAGE:-ghcr.io/zhx57/snowluma:latest}
+    platform: linux/amd64          # 2026-11-13 搬到 Windows（Intel／AMD 的 x86 電腦）；Mac 時是 linux/arm64
+    container_name: snowluma
+    restart: unless-stopped
+    shm_size: 1gb                  # QQ 是 Chromium 做的，預設 64MB 會當掉
+    ulimits:
+      nofile: { soft: 65536, hard: 1048576 }
+    cap_add: [SYS_PTRACE]          # SnowLuma 用 ptrace 注入 QQ，必須
+    security_opt: [seccomp=unconfined]
+    environment:
+      TZ: Asia/Taipei
+      VNC_PASSWD: ${VNC_PASSWD:-}  # 空的就第一次啟動自動產生，印在容器的紀錄裡
+
+      SNOWLUMA_UID: 1001
+      SNOWLUMA_GID: 1001
+
+      SNOWLUMA_SCREEN: "0 1920x1080x24"
+      SNOWLUMA_WEBUI_HOST: 0.0.0.0 # 容器裡要聽 0.0.0.0，Docker 才轉得進來；外面只開 127.0.0.1
+      SNOWLUMA_WEBUI_PORT: 5099
+      SNOWLUMA_HOOK_AUTOLOAD: 1
+    ports:
+      - "127.0.0.1:6081:6081"      # 瀏覽器開的桌面（掃 QR code 登入 QQ）
+      - "127.0.0.1:5099:5099"      # SnowLuma 管理頁
+      - "127.0.0.1:3000:3000"      # OneBot HTTP（橋接沒用到）
+      - "127.0.0.1:3001:3001"      # OneBot WebSocket（橋接連這個）
+    volumes:
+      - qq-gateway-data:/app/data
+      - qq-client-config:/app/.config
+      - qq-client-data:/app/.local/share   # QQ 的登入狀態，重開不用再掃碼
+
+volumes:
+  qq-gateway-data:
+  qq-client-config:
+  qq-client-data:

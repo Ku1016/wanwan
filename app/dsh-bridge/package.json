@@ -1,0 +1,36 @@
+{
+  "name": "dsh-xiaxi-bridge",
+  "version": "0.1.0",
+  "description": "汀晚的家：Discord 私訊 ↔ DSH 裡的汀晚，加上她的鬧鐘、看 B 站、滑社群、記憶頁（SPEC FR-28）",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": []
+    },
+    "compatibility": {
+      "dsh": ">=0.2.0-rc.1 <0.3.0-0",
+      "profiles": [
+        "desktop"
+      ]
+    }
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin"
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "name": "survival-ai",
+  "version": "0.1.0",
+  "private": true,
+  "description": "汀晚：住在 Discord、QQ 和 Minecraft 裡的夥伴（腦是 DeepSeek，身體是 Mineflayer）",
+  "type": "module",
+  "main": "src/her.js",
+  "scripts": {
+    "skill-test": "node --env-file-if-exists=.env scripts/skill-test.js",
+    "server": "./server/start.sh",
+    "test": "node --test test/*.test.js",
+    "spectate": "node scripts/spectate.js",
+    "discord": "node --env-file-if-exists=.env src/discord.js",
+    "qq": "node --env-file-if-exists=.env src/qq.js",
+    "qqbot": "node --env-file-if-exists=.env src/qqbot.js",
+    "her": "node --env-file-if-exists=.env src/her.js",
+    "mc": "node --env-file-if-exists=.env src/mc.js",
+    "au": "node --env-file-if-exists=.env src/au.js",
+    "bench": "node workbench/server.js",
+    "camera": "node scripts/camera-client.js",
+    "memory-view": "node scripts/memory-view.js --serve"
+  },
+  "engines": {
+    "node": ">=22.9"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.135.0",
+    "@discordjs/voice": "^0.19.2",
+    "canvas": "^3.2.3",
+    "discord.js": "14.27.0",
+    "mineflayer": "^4.39.0",
+    "mineflayer-armor-manager": "^2.0.1",
+    "mineflayer-pathfinder": "^2.4.5",
+    "mineflayer-pvp": "^1.3.2",
+    "mineflayer-tool": "^1.2.0",
+    "opencc-js": "^1.0.5",
+    "opusscript": "^0.1.1",
+    "prismarine-viewer": "^1.33.0",
+    "puppeteer-core": "^23.11.1",
+    "sherpa-onnx-node": "2.0.3",
+    "vec3": "^0.2.0"
+  }
+}

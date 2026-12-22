@@ -1,0 +1,1183 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>記憶庫</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23A99BF5' stroke-width='2'%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3Cellipse cx='12' cy='12' rx='10' ry='4.2' transform='rotate(-25 12 12)'/%3E%3C/svg%3E">
+<style>
+/* 記憶庫頁（FR-28）：資料是 scripts/memory-view.js 塞進來的總覽（最下面那個 script），其他的用到才跟伺服器要。顏色、按鈕、分頁那些跟 workbench/page.html 同一套；
+   分頁 #039、分段鈕 #416、數字滾動 #426、提示 #076、用量條 #299、空狀態 #440、骨架 #439 的樣式從那裡挑過來 */
+:root{
+  color-scheme:dark;
+  --ux-page:#0C0C0D; --ux-surface:#161618; --ux-surface-2:#1F1F22; --ux-surface-3:#2D2D31;
+  --ux-ink:#F4F3F0; --ux-ink-2:rgba(244,243,240,.72); --ux-ink-3:rgba(244,243,240,.53);
+  --ux-line:rgba(255,255,255,.06); --ux-line-2:rgba(255,255,255,.11);
+  --ux-accent:#A99BF5; --ux-accent-2:#8FB0E6; --ux-accent-soft:rgba(169,155,245,.15); --ux-accent-ink:#15112A;
+  --ux-mint:#74CDA2; --ux-warn:#DFA75F; --ux-danger:#EE7581;
+  --ux-shadow:rgba(0,0,0,.4); --ux-shadow-strong:rgba(0,0,0,.72);
+  --ux-ease:cubic-bezier(.2,.8,.2,1); --ux-spring:cubic-bezier(.34,1.45,.64,1);
+  --edge:inset 0 0 0 1px rgba(255,255,255,.045);
+  --pop:0 0 0 1px rgba(255,255,255,.09),0 28px 60px -20px rgba(0,0,0,.8);
+  --shine:rgba(255,255,255,.06);
+  --gap:16px; --r:18px;
+  /* 模組自己帶的圖、畫圖的程式用的是這些名字 */
+  --text:var(--ux-ink); --dim:var(--ux-ink-2); --faint:var(--ux-ink-3); --border:var(--ux-line); --border2:var(--ux-line-2);
+  --card:var(--ux-surface); --muted:var(--ux-surface-2); --accent:var(--ux-accent); --ok:var(--ux-mint); --warn:var(--ux-warn); --bad:var(--ux-danger);
+  --mood-hi:light-dark(#D2693A,#D67F52); --mood-lo:light-dark(#3D74C4,#6291DA); --viz-1:var(--ux-accent); --viz-2:var(--ux-accent-2);
+}
+:root[data-theme="light"]{
+  color-scheme:light;
+  --ux-page:#F2F2F4; --ux-surface:#FFFFFF; --ux-surface-2:#F1F1F4; --ux-surface-3:#E2E2E8;
+  --ux-ink:#17171A; --ux-ink-2:rgba(23,23,26,.75); --ux-ink-3:rgba(23,23,26,.61);
+  --ux-line:rgba(23,23,26,.07); --ux-line-2:rgba(23,23,26,.13);
+  --ux-accent:#6A55D8; --ux-accent-2:#3D74BE; --ux-accent-soft:rgba(106,85,216,.11); --ux-accent-ink:#FFFFFF;
+  --ux-mint:#1B8557; --ux-warn:#965A0A; --ux-danger:#C5354A;
+  --ux-shadow:rgba(24,22,40,.08); --ux-shadow-strong:rgba(24,22,40,.2);
+  --edge:0 0 0 1px rgba(23,23,26,.035),0 1px 2px rgba(24,22,40,.04),0 14px 34px -26px rgba(24,22,40,.26);
+  --pop:0 0 0 1px rgba(23,23,26,.07),0 28px 60px -24px rgba(24,22,40,.34);
+  --shine:rgba(255,255,255,.8);
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;overflow:hidden;background:var(--ux-page);color:var(--ux-ink);
+  font:14px/1.6 "Segoe UI Variable Text","Segoe UI Variable",-apple-system,"SF Pro Text","Noto Sans TC","PingFang TC","Microsoft JhengHei UI","Microsoft JhengHei",sans-serif;
+  font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
+h1,h2,h3,h4,p,ul,ol,figure{margin:0;padding:0}
+ul,ol{list-style:none}
+button,input{font:inherit;color:inherit;letter-spacing:inherit}
+button{cursor:pointer}
+button:disabled,[aria-disabled="true"]{cursor:default}
+a{color:inherit;text-decoration:none}
+svg{display:block;flex:none}
+img{display:block}
+[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--ux-accent);outline-offset:2px}
+:focus:not(:focus-visible){outline:none}
+::selection{background:color-mix(in srgb,var(--ux-accent) 34%,transparent)}
+*{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--ux-ink) 20%,transparent) transparent}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.back{display:inline-flex;align-items:center;gap:4px;height:30px;margin-left:-8px;padding:0 10px 0 6px;border:0;border-radius:9px;background:none;color:var(--ux-ink-3);font-size:13px;font-weight:400;animation:slide-r .45s var(--ux-spring)}
+.back:hover{background:var(--ux-surface-2);color:var(--ux-ink)}
+.back svg{width:16px;height:16px}
+.icb{position:relative;display:grid;place-items:center;flex:none;width:36px;height:36px;padding:0;border:0;border-radius:11px;background:none;color:var(--ux-ink-2);transition:background-color .2s,color .2s,transform .3s var(--ux-spring)}
+.icb:hover{background:var(--ux-surface-2);color:var(--ux-ink)}
+.icb:active{transform:scale(.9)}
+.icb svg{width:18px;height:18px}
+/* Lucian UX/UI Prompt #039 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#039 */
+.tabs-w{margin:0 0 16px;overflow:auto hidden;scrollbar-width:none;border-radius:999px;flex:none}
+.tabs-w::-webkit-scrollbar{display:none}
+.tabs{position:relative;display:inline-flex;min-width:min-content;padding:4px;border-radius:999px;background:var(--ux-surface);box-shadow:var(--edge)}
+.tabs .pill{position:absolute;left:0;top:4px;bottom:4px;width:var(--w,60px);border-radius:999px;background:var(--ux-ink);transform:translateX(var(--x,4px));transition:transform .5s var(--ux-spring),width .5s var(--ux-spring)}
+.tabs .pill.snap{transition:none}
+.tab{position:relative;height:32px;padding:0 16px;border:0;border-radius:999px;background:none;font-size:13px;font-weight:500;color:var(--ux-ink-3);white-space:nowrap;transition:color .35s var(--ux-ease)}
+.tab:hover{color:var(--ux-ink)}
+.tab[aria-selected="true"]{color:var(--ux-page)}
+.card{position:relative;min-width:0;padding:18px 20px 20px;border-radius:var(--r);background:var(--ux-surface);box-shadow:var(--edge)}
+.card>.hd{display:flex;align-items:center;gap:10px;min-height:28px;margin-bottom:12px}
+.card h2{flex:1;min-width:0;font-size:14px;font-weight:500;letter-spacing:.01em}
+.chip{display:inline-flex;align-items:center;gap:6px;flex:none;height:24px;padding:0 9px;border-radius:7px;background:var(--ux-surface-2);font-size:12px;font-weight:400;color:var(--ux-ink-2);white-space:nowrap}
+.chip.ok{background:color-mix(in srgb,var(--ux-mint) 14%,transparent);color:var(--ux-mint)}
+.chip.on{background:var(--ux-accent-soft);color:var(--ux-accent)}
+.chip svg{width:13px;height:13px}
+.in{animation:rise .55s var(--ux-ease) backwards;animation-delay:calc(var(--i,0)*60ms + var(--t,0ms))}
+.in.side-in{animation-name:glide}
+/* 按鈕；送出中轉圈、做到了打勾
+   Lucian UX/UI Prompt #438 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#438 */
+.btn{--k:1;position:relative;display:inline-flex;align-items:center;justify-content:center;gap:7px;flex:none;height:34px;padding:0 14px;border:0;border-radius:11px;background:var(--ux-surface-2);color:var(--ux-ink);font-size:13px;font-weight:500;white-space:nowrap;transform:scale(var(--k));transition:background-color .25s var(--ux-ease),color .2s,opacity .2s,transform .45s cubic-bezier(.34,1.7,.5,1)}
+.btn:hover{background:var(--ux-surface-3)}
+.btn:active{--k:.95;transition:background-color .25s var(--ux-ease),transform .12s var(--ux-ease)}
+.btn svg{width:15px;height:15px}
+.btn.sm{height:28px;padding:0 11px;border-radius:9px;font-size:12.5px}
+.btn[aria-pressed="true"]{background:var(--ux-accent-soft);color:var(--ux-accent)}
+.btn:disabled:not([data-s]){opacity:.4}
+.btn[data-s]{color:transparent!important}
+.btn[data-s] svg{opacity:0}
+.btn[data-s="busy"]::after{content:"";position:absolute;left:50%;top:50%;width:15px;height:15px;margin:-7.5px;border-radius:50%;border:2px solid color-mix(in srgb,var(--sc,var(--ux-ink)) 28%,transparent);border-top-color:var(--sc,var(--ux-ink));animation:spin .75s linear infinite}
+.btn[data-s="ok"]{background:color-mix(in srgb,var(--ux-mint) 20%,var(--ux-surface-2));animation:ok-pop .5s cubic-bezier(.34,1.7,.5,1)}
+.btn[data-s="ok"]::after{content:"";position:absolute;left:50%;top:50%;width:13px;height:7px;margin:-6px 0 0 -6.5px;border:solid var(--ux-mint);border-width:0 0 2.4px 2.4px;transform:rotate(-45deg);animation:ok-tick .35s var(--ux-ease) backwards}
+/* Lucian UX/UI Prompt #416 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#416 */
+.seg{position:relative;display:inline-flex;max-width:100%;padding:3px;border-radius:12px;background:var(--ux-surface-2);overflow:auto hidden;scrollbar-width:none;flex:none}
+.seg::-webkit-scrollbar{display:none}
+.seg .th{position:absolute;top:3px;bottom:3px;left:0;width:var(--w,40px);border-radius:9px;background:light-dark(var(--ux-surface),var(--ux-surface-3));box-shadow:0 0 0 1px var(--ux-line),0 4px 10px -6px var(--ux-shadow-strong);transform:translateX(var(--x,3px));transition:transform .5s cubic-bezier(.3,1.25,.45,1),width .5s cubic-bezier(.3,1.25,.45,1)}
+.seg .th.snap{transition:none}
+.seg button{position:relative;z-index:1;flex:none;height:30px;padding:0 13px;border:0;border-radius:9px;background:none;font-size:13px;font-weight:400;color:var(--ux-ink-3);white-space:nowrap;transition:color .25s}
+.seg button:hover{color:var(--ux-ink-2)}
+.seg button[aria-pressed="true"]{color:var(--ux-ink)}
+.seg button:focus-visible{outline-offset:-2px}
+.seg .n{margin-left:5px;font-size:12px;color:var(--ux-ink-3)}
+/* 輸入格、下拉（能整個自己畫的瀏覽器用 #031 的樣子和動效，iPhone 用它原生的）
+   Lucian UX/UI Prompt #031 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#031 */
+input[type=text],input[type=search],input[type=password]{width:100%;min-width:0;height:38px;padding:0 13px;border:0;border-radius:11px;background:var(--ux-surface-2);color:var(--ux-ink);font-size:13.5px;box-shadow:inset 0 0 0 1.5px transparent;transition:box-shadow .25s var(--ux-ease),background-color .25s}
+input:hover{box-shadow:inset 0 0 0 1.5px var(--ux-line-2)}
+::placeholder{color:var(--ux-ink-3);opacity:1}
+input[type=search]::-webkit-search-cancel-button{display:none}
+.meter{position:relative;height:6px;border-radius:99px;background:var(--ux-surface-3);overflow:hidden}
+.meter i{display:block;height:100%;border-radius:inherit;background:var(--ux-accent);transform:translateX(calc((var(--v,0) - 1)*100%));transition:transform .9s cubic-bezier(.3,1.2,.4,1) .15s,background-color .4s}
+.meter.hi i{background:var(--ux-warn)}
+.meter.max i{background:var(--ux-danger)}
+/* 骨架：等資料的時候
+   Lucian UX/UI Prompt #439 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#439 */
+.sk{display:grid;gap:12px;min-height:150px;align-content:start}
+.sk i{display:block;height:13px;border-radius:7px;background:var(--ux-surface-3);position:relative;overflow:hidden}
+.sk i::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,var(--shine) 50%,transparent 70%);transform:translateX(-100%);animation:sk 1.25s ease-in-out infinite}
+.sk i:nth-child(1){width:34%;height:16px}
+.sk i:nth-child(2){width:92%;margin-top:8px}
+.sk i:nth-child(3){width:78%}
+.sk i:nth-child(4){width:58%}
+.blank{display:grid;justify-items:center;align-content:center;gap:14px;padding:44px 20px;text-align:center;color:var(--ux-ink-3);font-size:13.5px}
+.blank svg{width:112px;height:84px;overflow:visible;animation:float 3.2s ease-in-out infinite}
+.blank .bk{fill:color-mix(in srgb,var(--ux-accent) 34%,var(--ux-surface))}
+.blank .fr{fill:color-mix(in srgb,var(--ux-accent) 72%,var(--ux-surface))}
+.blank p{max-width:420px}
+@starting-style{dialog[open]::backdrop{opacity:0}}
+@starting-style{#ask[open]{opacity:0;transform:translateY(14px) scale(.9)}}
+/* 提示：滑鼠停一下浮出來，移到隔壁那顆會滑過去
+   Lucian UX/UI Prompt #076 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#076 */
+#tip{position:fixed;left:0;top:0;z-index:90;margin:0;padding:0;border:0;overflow:visible;background:none;pointer-events:none;opacity:0;transform:translate(var(--x,0px),var(--y,0px)) scale(.92);transition:opacity .16s,transform .16s}
+#tip.on{opacity:1;transform:translate(var(--x,0px),var(--y,0px))}
+#tip.glide{transition:opacity .16s,transform .32s var(--ux-spring)}
+#tip div{max-width:320px;padding:6px 11px;border-radius:9px;background:var(--ux-ink);color:var(--ux-page);font-size:12.5px;font-weight:400;line-height:1.5;box-shadow:0 10px 20px -10px rgba(0,0,0,.5)}
+@starting-style{#pal[open]{clip-path:inset(0 0 calc(100% - 56px) 0 round 28px);opacity:0}}
+/* 數字滾動：進來時一位一位轉到定位，之後變了只轉變的那幾位；轉完換回一般的字
+   Lucian UX/UI Prompt #426 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#426
+   Lucian UX/UI Prompt #098 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#098 */
+.roll{display:inline-flex;align-items:flex-start;height:1.2em;line-height:1.2;overflow:hidden;white-space:pre}
+.roll .c{display:block;height:1.2em;overflow:hidden}
+.roll .c>span{display:flex;flex-direction:column;transform:translateY(calc(var(--d,0)*-1.2em));transition:transform 1.3s cubic-bezier(.25,1.12,.4,1);transition-delay:calc(var(--k,0)*70ms)}
+.roll .c b{display:block;height:1.2em;font-weight:inherit;text-align:center}
+.roll i{font-style:normal}
+.long{position:relative}
+.long>.pre{max-height:var(--mh,260px);overflow:hidden;transition:max-height .45s cubic-bezier(.25,1,.35,1)}
+.long.cut:not(.open)>.pre{-webkit-mask:linear-gradient(#000 calc(100% - 56px),transparent);mask:linear-gradient(#000 calc(100% - 56px),transparent)}
+.long>.btn{margin-top:12px}
+.text{font-size:13.5px;line-height:1.8;color:var(--ux-ink-2)}
+details::details-content{height:0;overflow:clip;opacity:0;transition:height .45s cubic-bezier(.25,1,.35,1),opacity .3s var(--ux-ease),content-visibility .45s allow-discrete}
+details[open]::details-content{height:auto;opacity:1}
+:root{interpolate-size:allow-keywords}
+.chip[data-g]::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--c)}
+[data-g="hi"]{--c:var(--mood-hi)}
+[data-g="lo"]{--c:var(--mood-lo)}
+[data-g="mid"]{--c:var(--ux-ink-3)}
+[data-g="none"]{--c:var(--ux-line-2)}
+.q{position:relative;display:block;flex:1 1 220px;min-width:0}
+.q svg{position:absolute;left:12px;top:11px;width:16px;height:16px;color:var(--ux-ink-3);pointer-events:none}
+.q input[type=search]{padding-left:36px}
+.pg .no{position:relative;height:36px;padding:0;border:0;border-radius:10px;background:none;font-size:13px;font-weight:500;color:var(--ux-ink-2);transition:color .3s,background-color .2s}
+.pg .no:hover:not(:disabled):not([aria-current]){background:var(--ux-surface-2);color:var(--ux-ink)}
+.pg .no[aria-current]{color:var(--ux-page)}
+.cs{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;color:var(--ux-ink-3)}
+@keyframes slide-r{from{opacity:0;transform:translateX(10px)}}
+@keyframes rise{from{opacity:0;transform:translate3d(0,14px,0)}}
+@keyframes glide{from{opacity:0;transform:translate3d(var(--dx,22px),0,0)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes ok-pop{40%{transform:scale(1.07)}}
+@keyframes ok-tick{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(-3px)}}
+@keyframes sk{to{transform:translateX(100%)}}
+@keyframes float{50%{transform:translateY(-5px)}}
+@keyframes grow{from{transform:scaleY(0)}}
+
+
+:root{--n-self:light-dark(#6A55D8,#9384EA);--n-dm:light-dark(#1F8A63,#3D9E78);--n-qq:light-dark(#2F74C0,#4C8FD6);--n-seen:light-dark(#B06E12,#C9923A);--n-dc:light-dark(#C04A74,#CF6390);--n-old:light-dark(#83838C,#85858E)}
+body{display:flex;flex-direction:column;height:100dvh;padding:0 24px}
+.mb-top{display:flex;align-items:center;gap:12px;flex:none;min-height:56px}
+.mb-top h1{font-size:19px;font-weight:500;letter-spacing:.01em;white-space:nowrap}
+.app .mb-top{padding-top:6px}
+.app .web{display:none!important}
+.mb-top .sp{flex:1}
+.mb-top .tabs-w{margin:0}
+#find{flex:0 1 340px}
+#find input{height:38px;background:var(--ux-surface);box-shadow:var(--edge)}
+#find input:focus{box-shadow:inset 0 0 0 1.5px var(--ux-accent),0 0 0 4px var(--ux-accent-soft)}
+.stampb{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 10px;border:0;border-radius:10px;background:none;font-size:12.5px;color:var(--ux-ink-3);white-space:nowrap;transition:background-color .2s,color .2s}
+.stampb:hover{background:var(--ux-surface-2);color:var(--ux-ink)}
+.stampb svg{width:15px;height:15px;transition:transform .6s var(--ux-ease)}
+.stampb[data-s="busy"] svg{animation:spin .9s linear infinite}
+.pg{flex:1;min-height:0;padding:10px 0 20px}
+.pg[hidden]{display:none}
+
+/* 腦圖：左邊圖、右邊一欄 */
+#pg-map{display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr) minmax(330px,380px);gap:var(--gap)}
+.map{position:relative;padding:0;overflow:hidden;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
+.map.is-pan{cursor:grabbing}
+.map canvas{position:absolute;inset:0;width:100%;height:100%}
+#sig{pointer-events:none}
+.map-h{position:absolute;left:20px;top:16px;z-index:3;pointer-events:none}
+.map-h .n{display:block;font-size:30px;font-weight:600;line-height:1.2;letter-spacing:-.025em}
+.map-h small{display:block;margin-top:2px;font-size:12.5px;color:var(--ux-ink-3)}
+.map-l{position:absolute;left:20px;bottom:14px;z-index:3;display:flex;flex-wrap:wrap;gap:2px 16px;max-width:calc(100% - 170px);font-size:12px;color:var(--ux-ink-3);pointer-events:none}
+.map-z{position:absolute;right:14px;bottom:14px;z-index:3;display:flex;padding:3px;border-radius:12px;background:var(--ux-surface-2);box-shadow:var(--edge)}
+.map-z .icb{width:32px;height:32px;border-radius:9px}
+.map-z .icb:hover{background:var(--ux-surface-3)}
+/* 一顆神經元的胞體：畫面上是真的按鈕（鍵盤走得到），樹突和軸突畫在底下那張畫布
+   Lucian UX/UI Prompt #206 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#206
+   Lucian UX/UI Prompt #381 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#381 */
+#somas{position:absolute;inset:0;z-index:2;pointer-events:none}
+.so{position:absolute;left:0;top:0;display:grid;place-items:center;width:var(--s);height:var(--s);margin:calc(var(--s)/-2) 0 0 calc(var(--s)/-2);padding:0;border:0;border-radius:50%;background:none;color:var(--ux-ink);pointer-events:auto;cursor:pointer;transform:translate3d(var(--x),var(--y),0);touch-action:none}
+.so:focus-visible{outline:none}
+.so .b{position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle at 50% 42%,color-mix(in oklab,var(--c) 44%,var(--ux-surface)) 0,color-mix(in oklab,var(--c) 26%,var(--ux-surface)) 72%);box-shadow:inset 0 0 0 1.5px color-mix(in oklab,var(--c) 82%,var(--ux-surface)),0 0 0 5px color-mix(in srgb,var(--c) 9%,transparent);transition:transform .45s var(--ux-spring),box-shadow .3s,opacity .3s}
+.so.her .b{background:url("/*FACE*/") center/cover,var(--c);box-shadow:0 0 0 2px var(--ux-surface),0 0 0 3.5px var(--c),0 0 0 9px color-mix(in srgb,var(--c) 12%,transparent)}
+.so:not(.small) .l em{display:none}
+.so:is(:hover,:focus-visible,.is-on) .b{transform:scale(1.07);box-shadow:inset 0 0 0 1.5px var(--c),0 0 0 7px color-mix(in srgb,var(--c) 20%,transparent)}
+.so:focus-visible .b{outline:2px solid var(--ux-ink);outline-offset:4px}
+.so:active .b{transform:scale(.95)}
+.so .v{position:relative;font-size:12.5px;font-weight:500;line-height:1;letter-spacing:-.01em;transition:opacity .25s}
+.so .l{position:absolute;left:50%;top:calc(100% + 7px);max-width:150px;padding:2px 8px;border-radius:7px;background:color-mix(in srgb,var(--ux-surface) 84%,transparent);color:var(--ux-ink-2);font-size:12px;font-weight:400;line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transform:translateX(-50%);transition:color .25s,opacity .25s}
+.so:is(:hover,:focus-visible,.is-on) .l{color:var(--ux-ink)}
+.so .l em{font-style:normal;color:var(--ux-ink-3);margin-left:5px}
+.so.her .l em{display:none}
+.so.small .v{display:none}
+.so.mute .l{opacity:0}.so.mute:is(:hover,:focus-visible) .l{opacity:1;z-index:2}.so:is(:hover,:focus-visible){z-index:2}
+.so.dim .b,.so.dim .v{opacity:.3}.so.dim .l{opacity:.42}
+.so.gone{opacity:0;pointer-events:none;transition:opacity .25s}
+.so .p{position:absolute;inset:0;border-radius:50%;box-shadow:0 0 0 2px var(--c);opacity:0;pointer-events:none}
+.so.hit .p{animation:so-hit .9s var(--ux-ease)}
+@keyframes so-hit{from{opacity:.9;transform:scale(1)}to{opacity:0;transform:scale(1.9)}}
+.map.in .so .b{animation:so-in .6s cubic-bezier(.3,1.4,.5,1) backwards;animation-delay:calc(var(--i)*45ms + 120ms)}
+.map.in .so .v,.map.in .so .l{animation:so-tx .4s var(--ux-ease) backwards;animation-delay:calc(var(--i)*45ms + 320ms)}
+@keyframes so-in{from{opacity:0;transform:scale(.2)}}
+@keyframes so-tx{from{opacity:0}}
+.map-t{position:absolute;left:0;top:0;z-index:4;max-width:240px;padding:7px 11px;border-radius:10px;background:var(--ux-ink);color:var(--ux-page);font-size:12.5px;line-height:1.5;pointer-events:none;opacity:0;transform:translate3d(var(--x,0),var(--y,0),0);transition:opacity .14s;box-shadow:0 12px 26px -14px var(--ux-shadow-strong)}
+.map-t.on{opacity:1}
+.map-t b{display:block;font-weight:500}
+.map-t small{display:block;font-size:11.5px;opacity:.7}
+.map .wait{position:absolute;inset:0;z-index:5;display:grid;place-content:center;justify-items:center;gap:18px;background:var(--ux-surface);font-size:13px;color:var(--ux-ink-3);transition:opacity .5s,visibility 0s .5s}
+.map .wait.off{opacity:0;visibility:hidden}
+.map .wait i{width:64px;height:64px;border-radius:50%;background:url("/*FACE*/") center/cover;animation:breath 2.4s ease-in-out infinite}
+@keyframes breath{50%{transform:scale(1.06);opacity:.82}}
+
+/* 右邊那一欄：往前往後一則、內容照方向換
+   Lucian UX/UI Prompt #273 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#273 */
+.pn{display:flex;flex-direction:column;min-height:0;padding:0;overflow:hidden}
+.pn-h{display:flex;align-items:center;gap:8px;flex:none;min-height:60px;padding:12px 14px 10px 20px}
+.pn-h h2{flex:1;min-width:0;font-size:15px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pn-h .back{flex:none;max-width:150px;overflow:hidden}
+.pn-h .back span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pn-h .ix{font-size:12.5px;color:var(--ux-ink-3);white-space:nowrap}
+.pn-h .icb{width:32px;height:32px}
+.pn-h .icb:disabled{opacity:.3}
+.pn-b{flex:1;min-height:0;padding:0 20px 20px;overflow:hidden auto;overscroll-behavior:contain}
+.pn-b>.sec{margin-top:18px}
+.sec>h3{margin-bottom:8px;font-size:12.5px;font-weight:400;color:var(--ux-ink-3)}
+.pn-n{display:flex;align-items:baseline;gap:8px;margin-top:2px}
+.pn-n b{font-size:28px;font-weight:600;letter-spacing:-.025em;line-height:1.25}
+.pn-n>span{font-size:12.5px;color:var(--ux-ink-3)}
+/* 每天幾則：點一根只看那天 */
+.db{display:flex;align-items:flex-end;gap:2px;height:72px;margin-top:14px}
+.db button{position:relative;flex:1;min-width:2px;height:100%;padding:0;border:0;background:none}
+.db i{position:absolute;inset:auto 0 0;height:max(2px,calc(var(--v)*100%));border-radius:3px;background:color-mix(in oklab,var(--c) 52%,var(--ux-surface-3));transform-origin:50% 100%;transition:background-color .2s}
+.db button:hover i{background:var(--c)}
+.db button:focus-visible{outline-offset:1px;border-radius:3px}
+.db.pick i{background:var(--ux-surface-3)}.db.pick button[aria-pressed="true"] i{background:var(--c)}
+.db.in i{animation:grow .55s cubic-bezier(.3,1.3,.5,1) backwards;animation-delay:calc(var(--i)*9ms + 120ms)}
+@keyframes grow{from{transform:scaleY(0)}}
+.db-x{display:flex;justify-content:space-between;margin-top:6px;font-size:11.5px;color:var(--ux-ink-3)}
+.fl{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+.fl button{display:inline-flex;align-items:center;gap:6px;height:28px;max-width:100%;padding:0 10px;border:0;border-radius:8px;background:var(--ux-surface-2);font-size:12.5px;color:var(--ux-ink-2);transition:background-color .2s,color .2s}
+.fl button:hover{background:var(--ux-surface-3);color:var(--ux-ink)}
+.fl button[aria-pressed="true"]{background:var(--ux-ink);color:var(--ux-page)}
+.fl button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fl button em{font-style:normal;opacity:.6}
+.fl svg{width:13px;height:13px}
+/* 一則一列 */
+.dh{position:sticky;top:0;z-index:2;margin:14px -20px 0;padding:6px 20px;background:var(--ux-surface);font-size:12px;color:var(--ux-ink-3)}
+.mr{display:block;width:calc(100% + 20px);margin:0 -10px;padding:9px 10px;border:0;border-radius:11px;background:none;text-align:left;transition:background-color .2s}
+.mr:hover{background:var(--ux-surface-2)}
+.mr:focus-visible{outline-offset:-2px}
+.mr .m{display:flex;align-items:center;gap:7px;font-size:12px;line-height:1.5;color:var(--ux-ink-3)}
+.mr .m i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--c)}
+.mr .m b{flex:0 1 auto;min-width:0;font-weight:400;color:var(--ux-ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mr .m time{margin-left:auto;flex:none}
+.mr .t{display:-webkit-box;margin-top:3px;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:13.5px;line-height:1.6;overflow-wrap:anywhere}
+.mr mark,.tx mark{background:color-mix(in srgb,var(--ux-warn) 30%,transparent);color:inherit;border-radius:3px}
+.mr .y{display:block;margin-top:3px;font-size:12px;color:var(--ux-ink-3)}
+.end{padding:14px 0 4px;font-size:12.5px;text-align:center;color:var(--ux-ink-3)}
+/* 一則的全部 */
+.tx{margin-top:12px;font-size:15px;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere}
+.tg{display:flex;flex-wrap:wrap;gap:6px}
+.kv{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:16px}
+.kv div{padding:10px 12px;border-radius:12px;background:var(--ux-surface-2)}
+.kv small{display:block;font-size:12px;color:var(--ux-ink-3)}
+.kv b{display:block;margin-top:1px;font-size:13.5px;font-weight:400;line-height:1.5;overflow-wrap:anywhere}
+/* 訊號：她剛剛翻了什麼 */
+.ev{padding:12px 0;box-shadow:0 -1px 0 var(--ux-line)}
+.ev:first-child{box-shadow:none;padding-top:4px}
+.ev.new{animation:ev-in .5s cubic-bezier(.3,1.2,.4,1)}
+@keyframes ev-in{from{opacity:0;transform:translateY(-12px)}}
+.ev .m{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ux-ink-3)}
+.ev .m .btn{height:24px;margin-left:auto;padding:0 9px;border-radius:7px;font-size:12px}
+.ev .e{display:-webkit-box;margin:4px 0 9px;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:13.5px;line-height:1.6;overflow-wrap:anywhere}
+.ev .cs{display:flex;flex-wrap:wrap;gap:5px}
+.cd{display:inline-flex;align-items:center;gap:6px;height:25px;max-width:100%;padding:0 9px;border:0;border-radius:7px;background:var(--ux-surface-2);font-size:12px;color:var(--ux-ink-3);transition:background-color .2s,color .2s}
+.cd span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cd:not(:disabled):hover{background:var(--ux-surface-3);color:var(--ux-ink)}
+.cd i{flex:none;width:6px;height:6px;border-radius:50%;background:var(--c,var(--ux-line-2))}
+.cd.on{color:var(--ux-ink)}
+/* 地方清單 */
+.pl{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:4px 10px;width:calc(100% + 20px);margin:0 -10px;padding:9px 10px;border:0;border-radius:11px;background:none;text-align:left;transition:background-color .2s}
+.pl:hover{background:var(--ux-surface-2)}
+.pl i{width:9px;height:9px;border-radius:50%;background:var(--c)}
+.pl b{font-size:13.5px;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl span{font-size:12.5px;color:var(--ux-ink-3)}
+.pl u{grid-column:2/-1;height:4px;border-radius:2px;background:var(--ux-surface-3);overflow:hidden;text-decoration:none}
+.pl u::after{content:"";display:block;height:100%;border-radius:inherit;background:var(--c);transform:scaleX(var(--v));transform-origin:0 50%}
+.in .pl u::after,.pl.in u::after{animation:fill .9s var(--ux-ease) backwards;animation-delay:calc(var(--i)*60ms + 200ms)}
+@keyframes fill{from{transform:scaleX(0)}}
+
+/* 其他幾頁 */
+.pg.scr{overflow:hidden auto;scrollbar-gutter:stable;margin-right:-24px;padding-right:24px;container:pg/inline-size}
+.g12{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:var(--gap)}
+.g12>*{grid-column:span 6}.g12>.f{grid-column:1/-1}.g12>.t{grid-column:span 4}.g12>.h{grid-column:span 8}
+.card>.hd{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.card>.hd h2{font-size:15px;font-weight:500}
+.card>.hd .hint{margin-left:auto}
+.hint{font-size:12.5px;line-height:1.6;color:var(--ux-ink-3)}
+.ppl{display:grid;grid-template-columns:repeat(auto-fill,minmax(232px,1fr));gap:12px}
+.pr{position:relative;display:grid;grid-template-columns:40px minmax(0,1fr);gap:2px 12px;align-items:center;padding:14px 16px;border:0;border-radius:16px;background:var(--ux-surface);box-shadow:var(--edge);text-align:left;transition:transform .35s var(--ux-spring),background-color .2s}
+.pr:hover{background:var(--ux-surface-2);transform:translateY(-2px)}
+.pr .a{grid-row:span 2;display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:var(--ux-surface-3);font-size:15px;color:var(--ux-ink-2)}
+.pr b{font-size:14px;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pr small{font-size:12px;color:var(--ux-ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pr .meter{grid-column:1/-1;margin-top:10px}
+.meter:is(.hi,.max) i{background:var(--ux-accent)} /* 這裡的長條是比例，不是快用完的警告 */
+.it2{padding:13px 0;box-shadow:0 -1px 0 var(--ux-line)}
+.it2:first-child{box-shadow:none;padding-top:2px}
+.it2 small{display:block;font-size:12px;line-height:1.6;color:var(--ux-ink-3)}
+.it2 b{display:block;margin:2px 0;font-size:14px;font-weight:400;line-height:1.6;overflow-wrap:anywhere}
+.it2 p{margin-top:4px;padding-left:12px;font-size:13px;line-height:1.7;color:var(--ux-ink-2);box-shadow:inset 2px 0 0 var(--ux-line-2);overflow-wrap:anywhere}
+.it2 a,.lk2{color:inherit;text-decoration:underline;text-decoration-color:var(--ux-line-2);text-underline-offset:3px;transition:text-decoration-color .2s}
+.it2 a:hover,.lk2:hover{text-decoration-color:currentColor}
+.it2 .meter{margin-top:8px}
+.now{display:grid;gap:6px}
+.now b{font-size:20px;font-weight:500;line-height:1.45;overflow-wrap:anywhere}
+.rw{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding:8px 0;font-size:13.5px;box-shadow:0 -1px 0 var(--ux-line)}
+.rw:first-of-type{box-shadow:none}
+.rw span:first-child{color:var(--ux-ink-2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rw span:last-child{flex:none;max-width:66%;text-align:right;overflow-wrap:anywhere}
+.h{display:flex;flex-direction:column}
+.us{display:flex;align-items:flex-end;gap:5px;flex:1;min-height:150px;max-height:280px;margin-top:16px}
+.us button{position:relative;flex:1;min-width:0;height:100%;padding:0;border:0;background:none}
+.us i{position:absolute;inset:auto 0 20px;height:max(3px,calc(var(--v)*(100% - 24px)));border-radius:6px;background:var(--ux-surface-3);transform-origin:50% 100%;transition:background-color .2s}
+.us button:hover i{background:color-mix(in srgb,var(--ux-accent) 55%,var(--ux-surface-3))}.us button[aria-pressed="true"] i{background:var(--ux-accent)}
+.us span{position:absolute;inset:auto -12px 0;font-size:11px;text-align:center;white-space:nowrap;color:var(--ux-ink-3)}
+.us.in i{animation:grow .55s cubic-bezier(.3,1.3,.5,1) backwards;animation-delay:calc(var(--i)*25ms + 160ms)}
+.alm b{font-size:16px;font-weight:500}
+.more{width:100%;margin-top:14px}
+
+@container pg (max-width:860px){.g12>*,.g12>.t,.g12>.h{grid-column:1/-1}}
+@media (max-width:1040px){#pg-map{grid-template-columns:minmax(0,1fr) 320px}.mb-top .stampb span{display:none}}
+@media (max-width:820px){
+  body{height:auto;min-height:100dvh;padding:0 14px;overflow:hidden auto}
+  .mb-top{flex-wrap:wrap;gap:8px 10px;padding:10px 0 6px}
+  .mb-top .tabs-w{order:4;flex:1 1 100%}
+  .mb-top .tabs{display:flex}.mb-top .tab{flex:1;padding:0 10px}
+  #find{order:5;flex:1 1 100%}
+  #pg-map{display:block}
+  .map{height:min(62vh,112vw);touch-action:pan-y}
+  .map-l{display:none}
+  .map-h .n{font-size:25px}
+  .pn{margin-top:14px;overflow:visible}
+  .pn-b{overflow:visible}
+  .pn-h{position:sticky;top:0;z-index:5;border-radius:var(--r) var(--r) 0 0;background:var(--ux-surface)}
+  .dh{top:60px}
+  .pg.scr{overflow:visible;margin-right:0;padding-right:0}
+  .ppl{grid-template-columns:1fr 1fr}
+  .pr{padding:12px;grid-template-columns:34px minmax(0,1fr);gap:2px 10px}.pr .a{width:34px;height:34px;font-size:14px}
+}
+</style>
+<script>
+  
+  { const p = new URLSearchParams(location.search), root = document.documentElement; let t = p.get('theme'); if (p.has('app')) root.classList.add('app'); try { t ||= JSON.parse(localStorage.getItem('bench:theme')); } catch {} root.dataset.theme = t === 'light' ? 'light' : 'dark'; }
+</script>
+</head>
+<body>
+<header class="mb-top">
+  <a class="back web" id="home" href="bench/"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg>工作台</a>
+  <h1 class="web" id="title">記憶庫</h1>
+  <div class="tabs-w"><div class="tabs" role="tablist" aria-label="記憶庫的分頁" id="tabs"><span class="pill" aria-hidden="true"></span></div></div>
+  <span class="sp"></span>
+  <label class="q" id="find"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" id="q" placeholder="找記憶：一個詞、一個人" aria-label="找記憶" autocomplete="off"></label>
+  <button class="stampb" id="again" type="button" data-tip="現在就重新整理"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.3-5.4L19.5 9"/><path d="M19.5 4.5V9H15"/></svg><span id="stamp">整理中</span></button>
+</header>
+<section class="pg" id="pg-map" role="tabpanel" aria-labelledby="t-map">
+  <div class="card map" id="map">
+    <canvas id="net" aria-hidden="true"></canvas><canvas id="sig" aria-hidden="true"></canvas>
+    <div id="somas" role="group" aria-label="每個地方一顆，點了看那裡的記憶"></div>
+    <div class="map-h" id="map-h"></div>
+    <p class="map-l" id="map-l"></p>
+    <div class="map-z" id="map-z"></div>
+    <div class="map-t" id="map-t" role="status"></div>
+    <div class="wait" id="wait"><i aria-hidden="true"></i><span>正在整理她的記憶，第一次要幾秒</span></div>
+  </div>
+  <aside class="card pn" aria-label="記憶"><div class="pn-h" id="pn-h"></div><div class="pn-b" id="pn-b" tabindex="-1"></div></aside>
+</section>
+<section class="pg scr" id="pg-people" role="tabpanel" aria-labelledby="t-people" hidden></section>
+<section class="pg scr" id="pg-seen" role="tabpanel" aria-labelledby="t-seen" hidden></section>
+<section class="pg scr" id="pg-now" role="tabpanel" aria-labelledby="t-now" hidden></section>
+<div id="tip" popover="manual" role="tooltip"><div></div></div>
+<script id="data" type="application/json">/*DATA*/</script>
+<script>
+
+
+
+const $ = (t, attrs = {}, kids = []) => { const e = document.createElement(t); for (const [k, v] of Object.entries(attrs)) { if (k === 'text') e.textContent = v; else if (k === 'html') e.innerHTML = v; else if (v !== undefined && v !== null) e.setAttribute(k, v); } for (const c of [].concat(kids)) if (c) e.append(c); return e; };
+
+const ICON = {
+  home: '<path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5H15V15H9v5.5H5.5A1.5 1.5 0 0 1 4 19z"/>',
+  memory: '<path d="M2.5 5H9a3 3 0 0 1 3 3v12a2.2 2.2 0 0 0-2.2-2H2.5z"/><path d="M21.5 5H15a3 3 0 0 0-3 3v12a2.2 2.2 0 0 1 2.2-2h7.3z"/>',
+  any: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 12h6"/>',
+  right: '<path d="m9.5 6 6 6-6 6"/>',
+  left: '<path d="m14.5 6-6 6 6 6"/>',
+  cross: '<path d="M7 7l10 10M17 7 7 17"/>',
+  plus: '<path d="M12 6v12M6 12h12"/>',
+  minus: '<path d="M6 12h12"/>',
+};
+const svgEl = (path, size = 18) => { const t = document.createElement('template'); t.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`; return t.content.firstChild; };
+const icon = (name, size) => svgEl(ICON[name] ?? ICON.any, size);
+const store = { get: (k) => { try { return JSON.parse(localStorage.getItem('bench:' + k)); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem('bench:' + k, JSON.stringify(v)); } catch {} } };
+const byId = (id) => document.getElementById(id);
+const popped = (el) => { try { return el.matches(':popover-open'); } catch { return false; } }; 
+const num = (n) => Number(n ?? 0).toLocaleString('zh-TW');
+// 一段字裡的網址變成可以點的
+const linked = (text) => String(text ?? '').split(/(https?:\/\/[^\s，、。；：！？（）「」『』【】《》]+)/).filter(Boolean).map((p) => (/^https?:/.test(p) ? $('a', { class: 'lk', href: p, target: '_blank', rel: 'noreferrer', text: p }) : document.createTextNode(p)));
+const unfolded = new Set(), foldKey = (t) => String(t).replace(/[\d.,:：]+/g, '#').slice(0, 90); 
+const btnOf = (cls, text, onClick, attrs = {}) => { const b = $('button', { class: cls, type: 'button', text, ...attrs }); b.addEventListener('click', onClick); return b; };
+
+const DIG = Array.from({ length: 20 }, (_, i) => `<b>${i % 10}</b>`).join('');
+function roll(el, text, from = null, delay = 0) {
+  const t = String(text ?? ''), shape = (s) => s.replace(/\d/g, '0');
+  el.dataset.v = t; clearTimeout(el._roll);
+  if (!/\d/.test(t) || from === t || document.hidden) { el.textContent = t; return; }
+  const keep = from !== null && shape(from) === shape(t), was = keep ? from : '';
+  let k = 0;
+  el.replaceChildren(...[...t].map((ch, i) => {
+    if (!/\d/.test(ch)) return $('i', { text: ch });
+    const c = $('span', { class: 'c', 'aria-hidden': 'true' }, $('span', { html: DIG }));
+    c.firstChild.style.cssText = `--k:${k};--d:${keep ? was[i] : 0};transition:none`; k += 1;
+    return c;
+  }));
+  el.setAttribute('aria-label', t);
+  const cols = [...el.querySelectorAll('.c>span')], ds = [...t].filter((ch) => /\d/.test(ch));
+  void el.offsetWidth;
+  el._roll = setTimeout(() => {
+    cols.forEach((c, i) => { c.style.transition = ''; c.style.setProperty('--d', keep ? ds[i] : String(Number(ds[i]) + 10)); });
+    el._roll = setTimeout(() => { el.textContent = t; el.removeAttribute('aria-label'); }, 1400 + cols.length * 70);
+  }, delay);
+}
+
+const rollEl = (text, id, cls = '') => $('span', { class: `roll ${cls}`, 'data-r': id, text });
+
+function paintRolls(box, was = null, delay = 0) { for (const el of box.querySelectorAll('.roll[data-r]')) { const f = was?.get(el.dataset.r); if (was && f === undefined) continue; roll(el, el.dataset.v ?? el.textContent, was ? f : null, delay); } }
+
+const meterEl = (v, id) => { const p = Math.max(0, Math.min(1, v || 0)); return $('div', { class: 'meter' + (p >= 1 ? ' max' : p >= 0.8 ? ' hi' : ''), role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(p * 100)), 'data-m': id }, $('i', { style: `--v:${p.toFixed(4)}` })); };
+
+function longEl(text, max = 260, key = foldKey(text)) {
+  const pre = $('div', { class: 'pre text' }, linked(text)), was = unfolded.has(key), el = $('div', { class: was ? 'long open' : 'long', style: `--mh:${max}px` }, pre);
+  if (String(text ?? '').length < 160 && String(text ?? '').split('\n').length < 9) return pre;
+  const b = btnOf('btn sm', was ? '收起' : '全部', () => { const on = el.classList.toggle('open'); unfolded[on ? 'add' : 'delete'](key); if (!on) { pre.style.maxHeight = `${pre.scrollHeight}px`; void pre.offsetHeight; } pre.style.maxHeight = on ? `${pre.scrollHeight}px` : ''; b.textContent = on ? '收起' : '全部'; b.setAttribute('aria-expanded', String(on)); }, { 'aria-expanded': String(was) });
+  if (was) pre.style.maxHeight = 'none'; 
+  b.hidden = !was;
+  el.append(b);
+  
+  new ResizeObserver(() => { if (!pre.clientHeight || el.classList.contains('open')) return; const cut = pre.scrollHeight > pre.clientHeight + 4; el.classList.toggle('cut', cut); b.hidden = !cut; }).observe(pre);
+  return el;
+}
+const emptyEl = (text) => $('p', { class: 'empty', text });
+
+const blankEl = (text, more = null) => $('div', { class: 'blank' }, [$('div', { 'aria-hidden': 'true', html: '<svg viewBox="0 0 160 120"><path class="bk" d="M28 34a8 8 0 0 1 8-8h22a6 6 0 0 1 4.6 2.2l4.6 5.8H124a8 8 0 0 1 8 8v58a8 8 0 0 1-8 8H36a8 8 0 0 1-8-8z"/><path class="fr" d="M22 56a8 8 0 0 1 8-8h100a8 8 0 0 1 8 8.6l-4.4 44a8 8 0 0 1-8 7.4H34.4a8 8 0 0 1-8-7.4z"/></svg>' }), $('p', { text }), more]);
+
+function pillTo(th, el) {
+  if (!th || !el?.offsetWidth) return;
+  const key = `${el.offsetLeft},${el.offsetWidth}`;
+  if (th.dataset.at === key) return;
+  const first = !th.dataset.at;
+  th.dataset.at = key;
+  if (first) th.classList.add('snap');
+  th.style.setProperty('--x', `${el.offsetLeft}px`); th.style.setProperty('--w', `${el.offsetWidth}px`);
+  if (first) requestAnimationFrame(() => requestAnimationFrame(() => th.classList.remove('snap')));
+  const box = th.parentElement.parentElement?.matches?.('.tabs-w') ? th.parentElement.parentElement : th.parentElement;
+  if (box.scrollWidth > box.clientWidth + 1) box.scrollTo({ left: el.offsetLeft - (box.clientWidth - el.offsetWidth) / 2, behavior: first ? 'auto' : 'smooth' });
+}
+const segPills = (box = document) => { for (const s of box.querySelectorAll('.seg')) pillTo(s.querySelector(':scope > .th'), s.querySelector(':scope > button[aria-pressed="true"]')); };
+
+function segEl(label, items, cur, pick) {
+  const g = $('div', { class: 'seg', role: 'group', 'aria-label': label }, $('span', { class: 'th', 'aria-hidden': 'true' }));
+  g.set = (v) => { for (const b of g.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.id === String(v))); requestAnimationFrame(() => segPills(g.parentElement ?? document)); };
+  for (const [k, t, n] of items) { const b = $('button', { type: 'button', 'data-id': String(k), 'aria-pressed': String(k === cur) }, [t, n === undefined ? null : $('span', { class: 'n', text: num(n) })]); b.addEventListener('click', () => { if (b.getAttribute('aria-pressed') === 'true') return; g.set(k); pick(k); }); g.append(b); }
+  g.addEventListener('keydown', (e) => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0, bs = [...g.querySelectorAll('button')], i = bs.indexOf(document.activeElement); if (!d || i < 0) return; e.preventDefault(); const to = bs[(i + d + bs.length) % bs.length]; to.focus(); to.click(); });
+  return g;
+}
+
+function enter(els, { base = 0, dx = 0 } = {}) {
+  for (const el of els) el.classList.remove('in', 'side-in');
+  if (els[0]) void els[0].offsetWidth;
+  els.forEach((el, i) => {
+    el.style.setProperty('--i', String(Math.min(i, 9))); el.style.setProperty('--t', `${base}ms`); el.style.setProperty('--dx', `${dx}px`);
+    el.classList.add('in'); el.classList.toggle('side-in', Boolean(dx));
+    el.addEventListener('animationend', (e) => { if (e.target === el) el.classList.remove('in', 'side-in'); });
+  });
+}
+
+{
+  const tip = byId('tip'), box = tip.firstElementChild;
+  let showT = 0, hideT = 0, coolT = 0, warm = false, cur = null;
+  const place = (b, glide) => {
+    box.textContent = b.dataset.tip;
+    if (!popped(tip)) tip.showPopover?.();
+    const r = b.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight, side = b.closest('.side') && r.width < 90;
+    const x = side ? r.right + 10 : Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)), y = side ? r.top + r.height / 2 - h / 2 : r.bottom + h + 14 > innerHeight ? r.top - h - 8 : r.bottom + 8;
+    tip.classList.toggle('glide', glide); tip.style.setProperty('--x', `${x}px`); tip.style.setProperty('--y', `${y}px`);
+  };
+  const show = (b, now) => { clearTimeout(hideT); clearTimeout(coolT); clearTimeout(showT); const go = () => { if (!b.isConnected || !b.dataset.tip || (b.closest('.side') && !document.body.classList.contains('rail'))) return; place(b, tip.classList.contains('on')); tip.classList.add('on'); warm = true; cur = b; }; if (warm || now) go(); else showT = setTimeout(go, 450); };
+  const hide = (now) => { clearTimeout(showT); const go = () => { tip.classList.remove('on'); cur = null; coolT = setTimeout(() => { warm = false; tip.hidePopover?.(); }, 300); }; if (now) go(); else hideT = setTimeout(go, 80); };
+  addEventListener('pointerover', (e) => { if (e.pointerType !== 'mouse') return; const b = e.target.closest?.('[data-tip]'); if (b && b !== cur) show(b); else if (!b && cur) hide(); });
+  document.addEventListener('pointerleave', () => hide(true));
+  addEventListener('focusin', (e) => { const b = e.target.closest?.('[data-tip]'); if (b?.matches(':focus-visible')) show(b, true); else if (cur) hide(); });
+  addEventListener('pointerdown', () => { clearTimeout(showT); if (cur) hide(true); });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && cur) hide(true); });
+}
+
+
+
+
+
+let O = JSON.parse(byId('data').textContent); 
+const HOUR = 3600_000, DAY = 24 * HOUR, TAU = Math.PI * 2, root = document.documentElement, app = root.classList.contains('app');
+const phone = () => innerWidth <= 820;
+async function get(path, q = {}) {
+  const r = await fetch(`${path}.json?${new URLSearchParams(Object.entries(q).filter(([, v]) => v !== '' && v !== undefined && v !== null))}`, { cache: 'no-store' });
+  if (r.status === 401) { location.reload(); throw new Error('要重新登入'); }
+  if (!r.ok && r.status !== 404) throw new Error(String(r.status));
+  return r.json();
+}
+
+const D8 = (at) => new Date(at + 8 * HOUR), dayOf = (at) => Math.floor((at + 8 * HOUR) / DAY), hourOf = (at) => D8(at).getUTCHours(), pad = (n) => String(n).padStart(2, '0'), hm = (at) => `${pad(D8(at).getUTCHours())}:${pad(D8(at).getUTCMinutes())}`;
+const md = (day) => { const d = new Date(day * DAY); return `${d.getUTCMonth() + 1}-${pad(d.getUTCDate())}`; }, week = (day) => `週${'日一二三四五六'[new Date(day * DAY).getUTCDay()]}`;
+const dayName = (day) => { const t = dayOf(Date.now()); return day === t ? '今天' : day === t - 1 ? '昨天' : `${md(day)} ${week(day)}`; };
+const ago = (at) => { const m = Math.round((Date.now() - at) / 60_000); return m < 1 ? '剛剛' : m < 60 ? `${m} 分鐘前` : m < 1440 ? `${Math.floor(m / 60)} 小時前` : `${Math.floor(m / 1440)} 天前`; };
+const brief = (n) => (n >= 10_000 ? `${(n / 10_000).toFixed(1)} 萬` : num(n));
+
+const rnd = (s, salt = 0) => { let h = 2166136261 ^ salt; for (const c of String(s)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); h ^= h >>> 13; h = Math.imul(h, 0x5bd1e995); return ((h ^ (h >>> 15)) >>> 0) / 4294967296; };
+const lerp = (a, b, k) => a + (b - a) * k, ease = (k) => (k < 0.5 ? 4 * k * k * k : 1 - (-2 * k + 2) ** 3 / 2);
+const LINK = { chain: ['同一段對話', 'seen'], cokey: ['共同關鍵詞', 'self'], sim: ['語意相近', 'qq'] };
+const dot = (p) => `--c:var(--n-${O.places[p]?.kind ?? 'old'})`;
+const tidy = (name) => name.replace(/^(QQ|DC)・/, '').replace('（沒記是哪個群）', ''), placeName = (p) => (O.places[p] ? tidy(O.places[p].name) : '');
+
+
+const GAP = 0.2, IN = 54, ROW = 7; 
+const G = { W: 0, H: 0, N: [], cam: { x: 0, y: 0, z: 1 }, foc: -1, fi: -1, f: 0, hits: null, sel: null, hov: null, hot: -1, raf: 0, fly: null, morph: null, spring: false, drag: -1, col: {}, pulses: [], sraf: 0 };
+const box = byId('map'), net = byId('net'), cx = net.getContext('2d'), sig = byId('sig'), sx = sig.getContext('2d'), somas = byId('somas'), mtip = byId('map-t');
+let awake = true; 
+const watching = () => awake && !document.hidden && tab === 'map';
+
+
+function build() {
+  const today = dayOf(Date.now()), d0 = Math.min(O.day0, today - 13), step = Math.ceil((today - d0 + 1) / 84), B = Math.ceil((today - d0 + 1) / step), old = new Map(G.N.map((n) => [n.name, n])); 
+  let top = 1;
+  G.N = O.places.map((p, i) => {
+    const days = new Map();
+    for (let k = 0; k < p.cells.length; k += 2) { const b = Math.floor((Math.floor(p.cells[k] / 24) - d0) / step), x = days.get(b) ?? days.set(b, { b, d: d0 + b * step, n: 0, hours: new Array(24).fill(0) }).get(b); x.n += p.cells[k + 1]; x.hours[p.cells[k] % 24] += p.cells[k + 1]; }
+    const list = [...days.values()].sort((a, b) => a.b - b.b), was = old.get(p.name), n = { i, name: p.name, kind: p.kind, count: p.count, days: list, peak: Math.max(1, ...list.flatMap((x) => x.hours)), r: i ? 10 + 5.2 * Math.log10(p.count + 1) : 38, x: was?.x ?? 0, y: was?.y ?? 0, vx: 0, vy: 0, el: was?.el ?? null };
+    const b0 = list[0]?.b ?? 0, BL = Math.max(10, (list.at(-1)?.b ?? 0) - b0 + 1), at = (k, m) => -Math.PI / 2 + GAP / 2 + ((k + 0.5) / m) * (TAU - GAP);
+    for (const x of list) { x.a = at(x.b, B); x.al = at(x.b - b0, BL); x.bend = (rnd(p.name + x.d) - 0.5) * 0.5; x.new = (x.b + 1) / B; top = Math.max(top, i ? x.n : 1); }
+    return n;
+  });
+  G.step = step; G.days = B;
+  for (const n of G.N) { for (const x of n.days) x.len = n.i ? 9 + 60 * Math.sqrt(x.n / top) : 7 + 16 * Math.sqrt(x.n / Math.max(...n.days.map((y) => y.n))); n.R = n.r + Math.max(0, ...n.days.map((x) => x.len)) + 6; }
+  const same = old.size === G.N.length && G.N.every((n) => old.has(n.name));
+  pack();
+  if (!same || !old.size) for (const n of G.N) { n.x = n.hx; n.y = n.hy; } else G.spring = true;
+  drawSomas();
+}
+
+function pack() {
+  const a = area(), asp = Math.min(1.8, Math.max(0.62, a.w / a.h)), kx = Math.sqrt(asp), put = [];
+  G.N.forEach((n) => { n.hx = n.hy = 0; });
+  if (G.N[0]) put.push(G.N[0]);
+  for (const n of G.N.slice(1).sort((p, q) => q.R - p.R)) for (let t = rnd(n.name, 3) * 2; ; t += 0.14) { const d = 3.4 * t, x = Math.cos(t) * d * kx, y = (Math.sin(t) * d) / kx; if (put.every((q) => Math.hypot(q.hx - x, q.hy - y) > q.R + n.R + 6)) { n.hx = x; n.hy = y; put.push(n); break; } }
+}
+const area = () => (phone() ? { x: 12, y: 68, w: G.W - 24, h: G.H - 124 } : { x: 20, y: 78, w: G.W - 40, h: G.H - 130 });
+const toS = (x, y) => { const a = area(), c = G.cam; return [a.x + a.w / 2 + (x - c.x) * c.z, a.y + a.h / 2 + (y - c.y) * c.z]; };
+const toW = (x, y) => { const a = area(), c = G.cam; return [(x - a.x - a.w / 2) / c.z + c.x, (y - a.y - a.h / 2) / c.z + c.y]; };
+
+function fit(i = G.foc) {
+  const a = area(), n = G.N[i];
+  if (n) return { x: n.hx, y: n.hy, z: Math.min(a.w, a.h + (phone() ? 0 : 40)) / (2 * (IN + ROW * 24 + 20)) };
+  const x0 = Math.min(...G.N.map((m) => m.hx - m.R)), x1 = Math.max(...G.N.map((m) => m.hx + m.R)), y0 = Math.min(...G.N.map((m) => m.hy - m.R)), y1 = Math.max(...G.N.map((m) => m.hy + m.R));
+  return G.N.length ? { x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: Math.min(2.2, a.w / (x1 - x0), a.h / (y1 - y0)) } : { x: 0, y: 0, z: 1 };
+}
+const need = () => { if (!G.raf) G.raf = requestAnimationFrame(frame); };
+function frame(now) {
+  G.raf = 0;
+  let more = false;
+  if (G.fly) { const { a, b, t0, ms } = G.fly, k = Math.min(1, Math.max(0, (now - t0) / ms)), e = ease(k); G.cam = { x: lerp(a.x, b.x, e), y: lerp(a.y, b.y, e), z: Math.exp(lerp(Math.log(a.z), Math.log(b.z), e)) }; if (k < 1) more = true; else G.fly = null; }
+  if (G.morph) { const { a, b, t0, ms } = G.morph, k = Math.min(1, Math.max(0, (now - t0) / ms)); G.f = lerp(a, b, ease(k)); if (k < 1) more = true; else { G.morph = null; if (!b) G.fi = -1; } }
+  if (G.spring) { G.spring = physics(Math.min(0.033, Math.max(0.004, (now - (G.last ?? now)) / 1000))); more ||= G.spring; }
+  G.last = more ? now : undefined;
+  paint();
+  if (more) need();
+}
+
+function physics(dt) {
+  let e = 0;
+  const pull = (p, q, k) => { const d = Math.hypot(q.x - p.x, q.y - p.y) || 1, f = (d - Math.hypot(q.hx - p.hx, q.hy - p.hy)) * k * dt, ux = ((q.x - p.x) / d) * f, uy = ((q.y - p.y) / d) * f; p.vx += ux; p.vy += uy; q.vx -= ux; q.vy -= uy; };
+  for (const n of G.N.slice(1)) pull(G.N[0], n, 7);
+  for (const [a, b] of O.tracts) if (G.N[a] && G.N[b] && a) pull(G.N[a], G.N[b], 6);
+  const damp = Math.exp(-5.2 * dt);
+  for (const n of G.N) { if (n.i === G.drag) { n.vx = n.vy = 0; e += 99; continue; } n.vx = (n.vx + (n.hx - n.x) * 34 * dt) * damp; n.vy = (n.vy + (n.hy - n.y) * 34 * dt) * damp; n.x += n.vx * dt; n.y += n.vy * dt; e += Math.abs(n.vx) + Math.abs(n.vy) + Math.abs(n.hx - n.x) + Math.abs(n.hy - n.y); }
+  if (e < 1.2) { for (const n of G.N) { n.x = n.hx; n.y = n.hy; n.vx = n.vy = 0; } return false; }
+  return true;
+}
+
+const openOf = (n) => (G.fi === n.i ? G.f : 0), rOf = (n) => lerp(n.r, 40, openOf(n));
+const spin = (x, f) => lerp(x.a, x.al, f);
+function limb(n, x, f, len) {
+  const a = spin(x, f), c = Math.cos(a), s = Math.sin(a), r0 = rOf(n) - 1, r1 = lerp(n.r + len, IN + ROW * 24, f), m = (r0 + r1) / 2, w = x.bend * (r1 - r0) * 0.5 * (1 - f), [X, Y] = toS(n.x, n.y), z = G.cam.z;
+  return { c, s, bx: X + c * r0 * z, by: Y + s * r0 * z, mx: X + (c * m - s * w) * z, my: Y + (s * m + c * w) * z, tx: X + c * r1 * z, ty: Y + s * r1 * z };
+}
+
+function taper(g, w) { const px = -g.s * w, py = g.c * w; cx.moveTo(g.bx + px, g.by + py); cx.quadraticCurveTo(g.mx + px * 0.5, g.my + py * 0.5, g.tx, g.ty); cx.quadraticCurveTo(g.mx - px * 0.5, g.my - py * 0.5, g.bx - px, g.by - py); cx.closePath(); }
+const blob = (x, y, r) => { cx.moveTo(x + r, y); cx.arc(x, y, r, 0, TAU); };
+const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a.toFixed(3)})`;
+
+function spot({ p, day, hour }) {
+  const n = G.N[p];
+  if (!n) return null;
+  const x = day === undefined ? null : n.days.find((y) => day >= y.d && day < y.d + G.step), f = openOf(n);
+  if (!x) return [n.x, n.y];
+  const a = spin(x, f), r = lerp(n.r + x.len, IN + ROW * ((hour ?? 12) + 0.5), f);
+  return [n.x + Math.cos(a) * r, n.y + Math.sin(a) * r];
+}
+const axon = (n) => { const o = G.N[0], d = Math.hypot(n.x - o.x, n.y - o.y) || 1, w = (rnd(n.name, 7) > 0.5 ? 1 : -1) * d * 0.13; return [(o.x + n.x) / 2 - ((n.y - o.y) / d) * w, (o.y + n.y) / 2 + ((n.x - o.x) / d) * w]; };
+
+function paint() {
+  const { W, H, N, col, f } = G, z = G.cam.z, dim = (n) => (G.fi >= 0 && n.i !== G.fi ? 1 - f : 1) * (G.hits && !G.hits.has(n.i) ? 0.28 : 1) * (G.hot >= 0 && G.hot !== n.i && n.i ? 0.45 : 1), wide = Math.min(1.5, Math.max(0.75, Math.sqrt(z)));
+  if (!W || !O) return;
+  cx.clearRect(0, 0, W, H);
+  cx.lineCap = 'round';
+  
+  const most = Math.max(1, ...O.tracts.map((t) => t[2])), line = (p, m, q, w, a) => { const [x0, y0] = toS(...p), [x1, y1] = toS(...m), [x2, y2] = toS(...q); cx.strokeStyle = rgba(col.ink, a); cx.lineWidth = w; cx.beginPath(); cx.moveTo(x0, y0); cx.quadraticCurveTo(x1, y1, x2, y2); cx.stroke(); };
+  for (const [a, b, n] of O.tracts) { const p = N[a], q = N[b]; if (!p || !q || !a) continue; const k = Math.min(dim(p), dim(q)), mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2; line([p.x, p.y], [mx + (N[0].x - mx) * 0.28, my + (N[0].y - my) * 0.28], [q.x, q.y], (0.7 + 1.6 * Math.sqrt(n / most)) * wide, 0.085 * k); }
+  for (const n of N.slice(1)) line([N[0].x, N[0].y], axon(n), [n.x, n.y], 1.15 * wide, (G.hot === n.i ? 0.42 : 0.17) * dim(n) * (G.fi === n.i ? 1 - f : 1));
+  for (const n of N) {
+    const c = col[n.kind], k = dim(n), o = openOf(n), lit = G.hits?.get(n.i);
+    if (k < 0.02) continue;
+    if (o > 0.02) rings(n, o);
+    
+    for (let q = 0; q < 4; q += 1) {
+      cx.beginPath();
+      let any = false;
+      for (const x of n.days) {
+        if (Math.min(3, Math.floor(x.new * 4)) !== q || (lit && !lit.days.has(x.b))) continue;
+        const g = limb(n, x, o, x.len), w = (0.75 + 1.5 * Math.sqrt(x.n / Math.max(1, n.days.reduce((m, y) => Math.max(m, y.n), 1)))) * wide;
+        any = true; taper(g, lerp(w, 0.7, o));
+        if (x.len > 26 && o < 0.6) for (const side of [-1, 1]) { const t = side < 0 ? 0.52 : 0.7, sw = (1 - o / 0.6) * x.len * 0.24 * z, a = Math.atan2(g.ty - g.my, g.tx - g.mx) + side * 0.62, u = 1 - t, X = u * u * g.bx + 2 * u * t * g.mx + t * t * g.tx, Y = u * u * g.by + 2 * u * t * g.my + t * t * g.ty; taper({ c: Math.cos(a), s: Math.sin(a), bx: X, by: Y, mx: X + Math.cos(a) * sw * 0.5, my: Y + Math.sin(a) * sw * 0.5, tx: X + Math.cos(a) * sw, ty: Y + Math.sin(a) * sw }, w * 0.5); }
+      }
+      if (any) { cx.fillStyle = rgba(c, k * lerp(lit ? 0.75 : 0.34 + q * 0.17, 0.13, o)); cx.fill(); }
+    }
+    if (lit) { cx.beginPath(); for (const x of n.days) if (!lit.days.has(x.b)) taper(limb(n, x, o, x.len), 0.6); cx.fillStyle = rgba(c, 0.1); cx.fill(); }
+    
+    if (o < 0.98) { cx.beginPath(); for (const x of n.days) { if (lit && !lit.days.has(x.b)) continue; const g = limb(n, x, o, x.len); blob(g.tx, g.ty, (lit ? 1.6 + 2.6 * Math.sqrt(lit.days.get(x.b) / lit.most) : 1.2 + 1.5 * (x.len / 69)) * wide * (1 - o)); } cx.fillStyle = rgba(c, k * (1 - o)); cx.fill(); }
+    if (o > 0.02) {
+      const [X, Y] = toS(n.x, n.y), size = (v) => (1 + 3.1 * Math.sqrt(v / n.peak)) * wide * 0.92;
+      for (let q = 0; q < 3; q += 1) {
+        cx.beginPath();
+        for (const x of n.days) { const a = spin(x, o), ca = Math.cos(a), sa = Math.sin(a); for (let h = 0; h < 24; h += 1) { const v = lit ? lit.cells.get(x.b * 24 + h) ?? 0 : x.hours[h]; if (!v || Math.min(2, Math.floor(Math.sqrt(v / n.peak) * 3)) !== q) continue; const r = lerp(n.r + x.len, IN + ROW * (h + 0.5), o) * z; blob(X + ca * r, Y + sa * r, size(v) * lerp(0.4, 1, o)); } }
+        cx.fillStyle = rgba(c, o * k * (0.5 + q * 0.25)); cx.fill();
+      }
+    }
+  }
+  links();
+  soma();
+}
+
+function rings(n, o) {
+  const [X, Y] = toS(n.x, n.y), z = G.cam.z, { ink } = G.col;
+  cx.lineWidth = 1;
+  for (const h of [0, 6, 12, 18, 24]) { const r = lerp(n.r, IN + ROW * h, o) * z; cx.strokeStyle = rgba(ink, 0.07 * o); cx.beginPath(); cx.arc(X, Y, r, -Math.PI / 2 + GAP / 2, 1.5 * Math.PI - GAP / 2); cx.stroke(); }
+  const k = Math.max(0, (o - 0.55) / 0.45);
+  if (!k) return;
+  cx.font = `11px ${G.font}`; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillStyle = rgba(ink, 0.5 * k);
+  for (const h of [0, 6, 12, 18]) cx.fillText(`${h} 點`, X, Y - (IN + ROW * h + (h ? 0 : 3)) * z);
+  const every = Math.max(1, Math.ceil(n.days.length / 14));
+  n.days.forEach((x, i) => { if ((n.days.length - 1 - i) % every) return; const a = spin(x, o), r = (IN + ROW * 24 + 13) * z; cx.fillText(md(x.d), X + Math.cos(a) * r, Y + Math.sin(a) * r * 1.0); });
+}
+
+function links() {
+  if (G.sel) {
+    const p = spot(G.sel);
+    if (p) {
+      const [X, Y] = toS(...p);
+      for (const l of G.sel.links) { const q = spot(l); if (!q || (G.fi >= 0 && l.p !== G.fi && G.f > 0.5)) continue; const [x, y] = toS(...q), d = Math.hypot(x - X, y - Y); if (d < 2) continue; const b = Math.min(46, d * 0.22), mx = (x + X) / 2 - ((y - Y) / d) * b, my = (y + Y) / 2 + ((x - X) / d) * b; cx.strokeStyle = rgba(G.col[LINK[l.type]?.[1]] ?? G.col.ink, 0.72); cx.lineWidth = 1.5; cx.beginPath(); cx.moveTo(X, Y); cx.quadraticCurveTo(mx, my, x, y); cx.stroke(); cx.beginPath(); blob(x, y, 3.4); cx.fillStyle = rgba(G.col[LINK[l.type]?.[1]] ?? G.col.ink, 1); cx.fill(); }
+      cx.beginPath(); blob(X, Y, 4.4); cx.fillStyle = rgba(G.col.ink, 1); cx.fill(); cx.strokeStyle = rgba(G.col.ink, 0.5); cx.lineWidth = 1.5; cx.beginPath(); cx.arc(X, Y, 9, 0, TAU); cx.stroke();
+    }
+  }
+  if (G.hov) { const p = spot(G.hov); if (p) { const [x, y] = toS(...p); cx.strokeStyle = rgba(G.col.ink, 0.8); cx.lineWidth = 1.5; cx.beginPath(); cx.arc(x, y, G.f > 0.5 ? 7 : 6, 0, TAU); cx.stroke(); } }
+}
+
+function soma() {
+  for (const n of G.N) {
+    const [x, y] = toS(n.x, n.y), s = Math.max(n.i ? 16 : 34, rOf(n) * 2 * Math.min(G.cam.z, 1.7)), st = n.el.style;
+    st.setProperty('--x', `${x.toFixed(1)}px`); st.setProperty('--y', `${y.toFixed(1)}px`); st.setProperty('--s', `${s.toFixed(1)}px`);
+    n.box = [x, y, s]; n.el.classList.toggle('small', s < 42 || !n.i); n.el.classList.toggle('gone', G.fi >= 0 && n.i !== G.fi && G.f > 0.35); n.el.classList.toggle('dim', Boolean(G.hits && !G.hits.has(n.i)));
+  }
+  
+  const put = [], hit = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+  for (const n of [...G.N].sort((a, b) => (a.i ? a.i && !b.i ? 1 : (G.hits ? (G.hits.get(b.i)?.n ?? 0) - (G.hits.get(a.i)?.n ?? 0) : 0) || b.count - a.count : -1))) {
+    const [x, y, s] = n.box, w = (n.lw ??= wide(n)) / 2, r = [x - w, y + s / 2 + 7, x + w, y + s / 2 + 27], no = G.foc < 0 && ((G.hits && !G.hits.has(n.i)) || r[0] < 4 || r[2] > G.W - 4 || put.some((q) => hit(r, q)) || G.N.some((m) => m !== n && hit(r, [m.box[0] - m.box[2] / 2, m.box[1] - m.box[2] / 2, m.box[0] + m.box[2] / 2, m.box[1] + m.box[2] / 2])));
+    n.el.classList.toggle('mute', no); if (!no) put.push(r);
+  }
+}
+
+const wide = (n) => { cx.save(); cx.font = `12px ${G.font}`; const w = cx.measureText(n.i ? tidy(n.name) : O.herName || '她').width + (n.r * 2 * Math.min(G.cam.z, 1.7) < 42 && n.i ? 34 : 0) + 16; cx.restore(); return Math.min(150, w); };
+function drawSomas() {
+  const keep = new Set();
+  for (const n of G.N) {
+    if (!n.el) {
+      n.el = $('button', { class: 'so' + (n.i ? '' : ' her'), type: 'button', style: `--c:var(--n-${n.kind});--i:${n.i}` }, [$('span', { class: 'p' }), $('span', { class: 'b' }), $('span', { class: 'v' }), $('span', { class: 'l' })]);
+      const at = n.name, me = () => G.N.find((m) => m.name === at);
+      n.el.addEventListener('click', () => { if (n.el._moved) { n.el._moved = false; return; } const m = me(); if (G.foc === m.i) back(); else show({ t: 'place', p: m.i }); });
+      n.el.addEventListener('pointerenter', () => { G.hot = me().i; G.hov = null; tipAt(null); need(); }); n.el.addEventListener('pointerleave', () => { G.hot = -1; need(); });
+      n.el.addEventListener('focus', () => { if (n.el.matches(':focus-visible')) { G.hot = me().i; need(); } }); n.el.addEventListener('blur', () => { G.hot = -1; need(); });
+      grab(n.el, me);
+    }
+    keep.add(n.el);
+    const hit = G.hits?.get(n.i)?.n, text = brief(G.hits ? hit ?? 0 : n.count);
+    n.el.children[2].textContent = text; n.el.children[3].replaceChildren(n.i ? tidy(n.name) : O.herName || '她', $('em', { text }));
+    n.el.setAttribute('aria-label', `${n.name}，${num(G.hits ? hit ?? 0 : n.count)} 則`);
+    if (!n.el.isConnected) somas.append(n.el);
+  }
+  for (const e of [...somas.children]) if (!keep.has(e)) e.remove();
+}
+
+function grab(el, me) {
+  let at = null;
+  el.addEventListener('pointerdown', (e) => { if (e.button) return; e.stopPropagation(); at = { x: e.clientX, y: e.clientY, id: e.pointerId }; });
+  el.addEventListener('pointermove', (e) => {
+    if (!at) return;
+    if (G.drag < 0) { if (Math.hypot(e.clientX - at.x, e.clientY - at.y) < 6 || G.foc >= 0) return; G.drag = me().i; el.setPointerCapture(at.id); el._moved = true; }
+    const r = box.getBoundingClientRect(), n = G.N[G.drag]; [n.x, n.y] = toW(e.clientX - r.left, e.clientY - r.top); G.spring = true; need();
+  });
+  const up = () => { at = null; if (G.drag >= 0) { G.drag = -1; G.spring = true; need(); } };
+  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+}
+
+function focusOn(i, ms = 720) {
+  if (i === G.foc) return;
+  const now = performance.now();
+  if (i >= 0 && G.fi >= 0 && G.fi !== i) { G.f = 0; G.morph = null; }
+  G.foc = i; if (i >= 0) G.fi = i;
+  G.morph = { a: G.f, b: i >= 0 ? 1 : 0, t0: now, ms }; G.fly = { a: { ...G.cam }, b: fit(i), t0: now, ms }; G.hov = null; G.hot = -1;
+  headline(); need();
+}
+
+function light(flat) {
+  if (!flat) G.hits = null;
+  else {
+    G.hits = new Map();
+    const d0 = G.N.length ? Math.min(O.day0, dayOf(Date.now()) - 13) : 0;
+    for (let i = 0; i + 2 < flat.length; i += 3) { const [p, c, n] = [flat[i], flat[i + 1], flat[i + 2]], h = G.hits.get(p) ?? G.hits.set(p, { n: 0, most: 1, days: new Map(), cells: new Map() }).get(p), b = Math.floor((Math.floor(c / 24) - d0) / G.step); h.n += n; h.days.set(b, (h.days.get(b) ?? 0) + n); const k = b * 24 + (c % 24); h.cells.set(k, (h.cells.get(k) ?? 0) + n); }
+    for (const h of G.hits.values()) h.most = Math.max(...h.days.values());
+  }
+  drawSomas(); need();
+}
+
+
+const total = rollEl('0', 'total');
+function headline() {
+  const st = PN.st ?? { t: 'home' }, n = G.N[G.foc], sum = G.hits ? [...G.hits.values()].reduce((a, h) => a + h.n, 0) : 0;
+  const [v, text] = n && !G.hits ? [num(n.count), `則，在${tidy(n.name)}`] : G.hits ? [num(sum), st.who || PN.who ? `則是${st.who || PN.who}說的` : '則找得到'] : [num(O.total), `則記憶，${O.places.length} 個地方`];
+  const h = byId('map-h');
+  if (!h.firstChild) h.append($('div', { class: 'n' }, total), $('small'));
+  h.lastChild.textContent = text;
+  if (total.dataset.v !== v) roll(total, v, total.dataset.v ?? null, 60);
+  byId('map-l').replaceChildren(...(G.foc >= 0 ? ['一條是一天，從左上往右是從近到遠', '一顆是一小時，裡圈半夜、外圈晚上', '越大越多則'] : ['一顆是一個地方', '一條是一天，越長越多則', '亮點是她正在翻的記憶']).map((t) => $('span', { text: t })));
+}
+
+
+function under(sx0, sy0) {
+  const [x, y] = toW(sx0, sy0);
+  for (const n of G.foc >= 0 ? [G.N[G.foc]] : G.N) {
+    const d = Math.hypot(x - n.x, y - n.y), far = G.foc >= 0 ? IN + ROW * 24 + 4 : n.R + 4;
+    if (d > far || d < rOf(n)) continue;
+    const f = openOf(n), a = Math.atan2(y - n.y, x - n.x);
+    let best = null, gap = G.foc >= 0 ? 0.16 : 0.34;
+    for (const t of n.days) { const k = Math.abs(Math.atan2(Math.sin(a - spin(t, f)), Math.cos(a - spin(t, f)))); if (k < gap) { gap = k; best = t; } }
+    if (!best || (G.foc < 0 && d > n.r + best.len + 7)) continue;
+    if (G.foc < 0) return { p: n.i, day: best.d, n: G.hits ? G.hits.get(n.i)?.days.get(best.b) ?? 0 : best.n };
+    const hour = Math.max(0, Math.min(23, Math.floor((d - IN) / ROW)));
+    return { p: n.i, day: best.d, hour, n: G.hits ? G.hits.get(n.i)?.cells.get(best.b * 24 + hour) ?? 0 : best.hours[hour] };
+  }
+  return null;
+}
+function tipAt(h, x = 0, y = 0) {
+  mtip.classList.toggle('on', Boolean(h));
+  if (!h) return;
+  mtip.replaceChildren($('b', { text: `${md(h.day)}${G.step > 1 ? ` 起 ${G.step} 天` : ` ${week(h.day)}`}${h.hour === undefined ? '' : ` ${h.hour} 點`}` }), $('small', { text: `${h.hour === undefined ? `${placeName(h.p)}　` : ''}${num(h.n)} 則` }));
+  const w = mtip.offsetWidth, t = mtip.offsetHeight;
+  mtip.style.setProperty('--x', `${Math.round(Math.max(8, Math.min(G.W - w - 8, x - w / 2)))}px`); mtip.style.setProperty('--y', `${Math.round(y - t - 16 < 8 ? y + 20 : y - t - 16)}px`);
+}
+{
+  
+  const fingers = new Map();
+  let down = null, gap0 = 0;
+  const at = (e) => { const r = box.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const zoom = (x, y, k) => {
+    const all = fit(-1).z, one = G.foc >= 0 ? fit().z : 0, [wx, wy] = toW(x, y), z = Math.max((one || all) * 0.55, Math.min(all * 5, G.cam.z * k));
+    G.fly = null; G.cam.x = wx - (wx - G.cam.x) * (G.cam.z / z); G.cam.y = wy - (wy - G.cam.y) * (G.cam.z / z); G.cam.z = z;
+    if (k < 1 && G.foc >= 0 && z < one * 0.74) return back(true);
+    if (k > 1 && G.foc < 0 && z > all * 2.1) { const n = G.N.find((m) => Math.hypot(wx - m.x, wy - m.y) < m.R); if (n) return show({ t: 'place', p: n.i }); }
+    need();
+  };
+  box.addEventListener('wheel', (e) => { e.preventDefault(); const [x, y] = at(e); tipAt(null); zoom(x, y, Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) * 0.0022)); }, { passive: false });
+  box.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) return; fingers.set(e.pointerId, at(e)); down = { at: at(e), cam: { ...G.cam }, moved: false }; if (fingers.size === 2) { const [a, b] = [...fingers.values()]; gap0 = Math.hypot(a[0] - b[0], a[1] - b[1]); } });
+  box.addEventListener('pointermove', (e) => {
+    const p = at(e);
+    if (fingers.has(e.pointerId)) fingers.set(e.pointerId, p);
+    if (fingers.size === 2) { const [a, b] = [...fingers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (gap0) zoom((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, d / gap0); gap0 = d; if (down) down.moved = true; return; }
+    if (down) {
+      const dx = p[0] - down.at[0], dy = p[1] - down.at[1];
+      if (!down.moved && Math.hypot(dx, dy) > 5) { down.moved = true; box.classList.add('is-pan'); box.setPointerCapture(e.pointerId); tipAt(null); G.hov = null; }
+      if (down.moved) { G.fly = null; G.cam.x = down.cam.x - dx / G.cam.z; G.cam.y = down.cam.y - dy / G.cam.z; need(); }
+      return;
+    }
+    if (e.pointerType !== 'mouse' || e.target.closest('button')) return;
+    const h = G.morph ? null : under(...p), key = h && `${h.p},${h.day},${h.hour}`;
+    if (key !== (G.hov && `${G.hov.p},${G.hov.day},${G.hov.hour}`)) { G.hov = h; need(); }
+    tipAt(h, ...p); box.style.cursor = h ? 'pointer' : '';
+  });
+  const up = (e) => { fingers.delete(e.pointerId); gap0 = 0; if (!down) return; const d = down; if (fingers.size) return; down = null; box.classList.remove('is-pan'); if (d.moved || e.type === 'pointercancel') return; const h = under(...at(e)); if (h) show({ t: 'place', p: h.p, day: h.day, hour: h.n ? h.hour ?? '' : '' }); else if (G.foc >= 0) back(true); };
+  box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
+  box.addEventListener('pointerleave', () => { if (G.hov) { G.hov = null; need(); } tipAt(null); });
+  const z = byId('map-z'), mid = () => { const a = area(); return [a.x + a.w / 2, a.y + a.h / 2]; }, zb = (name, tip, fn) => { const b = btnOf('icb', '', fn, { 'aria-label': tip, 'data-tip': tip }); b.append(icon(name, 16)); return b; };
+  z.append(zb('minus', '縮小', () => glide(1 / 1.5)), zb('plus', '放大', () => glide(1.5)), zb('home', '看全部', () => { if (G.foc >= 0 || PN.st.t !== 'home') home(); G.fly = { a: { ...G.cam }, b: fit(-1), t0: performance.now(), ms: 560 }; need(); }));
+  const glide = (k) => { const t0 = performance.now(); let was = 1; const step = (n) => { const e = ease(Math.min(1, (n - t0) / 320)), now = Math.exp(Math.log(k) * e); zoom(...mid(), now / was); was = now; if (e < 1) requestAnimationFrame(step); }; requestAnimationFrame(step); };
+}
+
+
+
+function send(way, { ms = 900, color = G.col.self, size = 2.6, delay = 0, done = null, at } = {}) { G.pulses.push({ way, ms, color, size, t0: performance.now() + delay, done, at }); 
+  if (!G.sraf) G.sraf = requestAnimationFrame(run); }
+function run(now) {
+  sx.clearRect(0, 0, G.W, G.H);
+  const over = [];
+  G.pulses = G.pulses.filter((p) => { const k = (now - p.t0) / p.ms; if (k < 0) return true; if (k >= 1) { over.push(p); return false; } if (p.at !== undefined && G.fi >= 0 && p.at !== G.fi && G.f > 0.3) return true; for (let j = 5; j >= 0; j -= 1) { const t = ease(k) - j * 0.028; if (t < 0) continue; const w = p.way(t); if (!w) return false; const [x, y] = toS(...w); sx.fillStyle = rgba(p.color, (j ? 0.34 - j * 0.055 : 1) * Math.min(1, k * 6, (1 - k) * 7)); sx.beginPath(); sx.arc(x, y, p.size * (1 - j * 0.12), 0, TAU); sx.fill(); } return true; });
+  for (const p of over) p.done?.();
+  G.sraf = 0; 
+  if (G.pulses.length && watching()) G.sraf = requestAnimationFrame(run); else { G.pulses.length = 0; sx.clearRect(0, 0, G.W, G.H); }
+}
+const bez = (a, m, b, t) => { const u = 1 - t; return [u * u * a[0] + 2 * u * t * m[0] + t * t * b[0], u * u * a[1] + 2 * u * t * m[1] + t * t * b[1]]; };
+
+function wayTo(to, back = false) { return (t0) => { const t = back ? 1 - t0 : t0, n = G.N[to.p], o = G.N[0]; if (!n) return null; const end = spot(to); if (!to.p) return [lerp(o.x, end[0], t), lerp(o.y, end[1], t)]; if (t < 0.68) return bez([o.x, o.y], axon(n), [n.x, n.y], t / 0.68); const k = (t - 0.68) / 0.32; return [lerp(n.x, end[0], k), lerp(n.y, end[1], k)]; }; }
+const ping = (i) => { const el = G.N[i]?.el; if (!el) return; el.classList.remove('hit'); void el.offsetWidth; el.classList.add('hit'); };
+
+function fire(e) {
+  if (!watching() || !G.N.length) return;
+  ping(0);
+  const cards = [...e.sent.map((c) => [c.to, true]), ...e.left.map((c) => [c.to, false])].filter(([t]) => t && G.N[t.p]);
+  cards.forEach(([to, on], i) => send(wayTo(to), { at: to.p, delay: 140 + i * 70, ms: 1000, color: G.col[G.N[to.p].kind], size: on ? 3 : 2.1, done: () => { ping(to.p); if (on) send(wayTo(to, true), { at: to.p, ms: 900, size: 2.6 }); } }));
+}
+
+setInterval(() => { if (!watching() || G.pulses.length || G.foc >= 0 || !G.N.length || !document.hasFocus()) return; const list = G.N.slice(1).filter((n) => n.days.length), n = list[Math.floor(Math.random() ** 1.6 * list.length)]; if (!n) return; const x = n.days[Math.max(0, n.days.length - 1 - Math.floor(Math.random() * 5))]; send(wayTo({ p: n.i, day: x.d }, true), { at: n.i, ms: 1500, color: G.col[n.kind], size: 2 }); }, 4200);
+
+
+
+const PN = { st: null, stack: [], seq: 0, seg: 'sig', who: '', ids: [] };
+const head = byId('pn-h'), body = byId('pn-b');
+const feed = []; 
+const sec = (title, ...kids) => $('section', { class: 'sec' }, [title ? $('h3', { text: title }) : null, ...kids]);
+const skel = (n = 4) => $('div', { class: 'sk', role: 'status', 'aria-label': '載入中' }, Array.from({ length: n }, () => $('i')));
+
+const marked = (text, words = []) => { if (!words.length) return [document.createTextNode(text)]; const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi'); return String(text).split(re).filter(Boolean).map((s, i) => (words.some((w) => s.toLowerCase() === w) ? $('mark', { text: s }) : document.createTextNode(s))); };
+const MEM = { 骨: '不會淡（身份、底線）', 釘: '不會淡（重大決定）', 記: '60 天沒想起就不進開場', 絮: '14 天', 塵: '1 天' }, TRUST = { 高: '可以直接引用', 中: '涉及事實要核實', 負: '只能當線索' };
+
+function rowEl(r, { words = [], where = true, why = '', ids = null } = {}) {
+  const b = $('button', { class: 'mr', type: 'button', style: dot(r.p) }, [$('span', { class: 'm' }, [where ? $('i') : null, $('b', { text: [where ? placeName(r.p) : '', r.who || (where ? '' : r.cat)].filter(Boolean).join('　') }), $('time', { text: why ? `${md(dayOf(r.at))} ${hm(r.at)}` : hm(r.at) })]), $('span', { class: 't' }, marked(r.t + (r.cut ? '…' : ''), words)), r.mem ? $('span', { class: 'y', text: [`${r.mem.level}・可信度${r.mem.trust}`, r.mem.hits ? `想起過 ${r.mem.hits} 次` : ''].filter(Boolean).join('　') }) : null, why ? $('span', { class: 'y', text: why }) : null]);
+  b.addEventListener('click', () => show({ t: 'node', id: r.id, ids }));
+  return b;
+}
+
+function lister(q, { words = [], where = true, done = null } = {}) {
+  const el = $('div'), tail = $('div', { class: 'end' }, skel(5)), ids = [], seq = PN.seq;
+  let skip = 0, sum = -1, busy = false, day = null;
+  const more = async () => {
+    if (busy || (sum >= 0 && skip >= sum)) return;
+    busy = true;
+    const d = await get('list', { ...q, skip, n: 60 }).catch(() => null);
+    busy = false;
+    if (seq !== PN.seq) return;
+    if (!d) { tail.replaceChildren($('p', { text: '記憶庫沒回應。' }), btnOf('btn sm', '再試一次', more)); return; }
+    const first = !skip, fresh = [];
+    sum = d.total; skip += d.rows.length;
+    for (const r of d.rows) { const x = dayOf(r.at); if (x !== day) { day = x; fresh.push($('div', { class: 'dh', text: dayName(x) })); } ids.push(r.id); fresh.push(rowEl(r, { words, where, ids })); }
+    tail.before(...fresh);
+    if (first) { enter(fresh.slice(0, 10)); done?.(d); }
+    tail.replaceChildren(sum ? (skip >= sum ? (sum > 60 ? '就這些了' : '') : '') : '');
+    if (tail.getBoundingClientRect().top < innerHeight + 400 && skip < sum) more();
+  };
+  new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) more(); }, { root: phone() ? null : body, rootMargin: '500px' }).observe(tail);
+  el.append(tail);
+  return el;
+}
+
+function dayBars(days, day, pick) {
+  const a = days[0]?.[0] ?? 0, b = days.at(-1)?.[0] ?? a, map = new Map(days), step = Math.ceil((b - a + 1) / 60), n = Math.max(1, Math.ceil((b - a + 1) / step)), v = Array.from({ length: n }, (_, i) => { let s = 0; for (let k = 0; k < step; k += 1) s += map.get(a + i * step + k) ?? 0; return s; }), hi = Math.max(1, ...v);
+  return $('div', {}, [$('div', { class: `db in${day === '' ? '' : ' pick'}`, role: 'group', 'aria-label': '每天幾則' }, v.map((x, i) => { const d = a + i * step, on = day !== '' && day >= d && day < d + step, e = $('button', { type: 'button', 'aria-pressed': String(on), 'aria-label': `${dayName(d)}，${x} 則`, 'data-tip': `${dayName(d)}　${num(x)} 則`, style: `--v:${(x / hi).toFixed(3)};--i:${i}` }, $('i')); e.addEventListener('click', () => pick(on ? '' : d)); return e; })), $('div', { class: 'db-x' }, [$('span', { text: md(a) }), $('span', { text: b === dayOf(Date.now()) ? '今天' : md(b) })])]);
+}
+const chipsEl = (list, cur, pick) => $('div', { class: 'fl' }, list.map(([id, text, n]) => { const b = $('button', { type: 'button', 'aria-pressed': String(id === cur) }, [$('span', { text }), n === undefined ? null : $('em', { text: brief(n) })]); b.addEventListener('click', () => pick(id === cur ? '' : id)); return b; }));
+const dayList = (p) => { const m = new Map(); for (let k = 0; k < p.cells.length; k += 2) { const d = Math.floor(p.cells[k] / 24); m.set(d, (m.get(d) ?? 0) + p.cells[k + 1]); } return [...m].sort((a, b) => a[0] - b[0]); };
+
+const VIEW = {
+  home() {
+    const seg = segEl('看什麼', [['sig', '訊號'], ['pl', '地方'], ['own', '她記的']], PN.seg, (k) => { PN.seg = k; store.set('mem:seg', k); show({ t: 'home' }, { push: false }); });
+    const own = () => [O.mems.length || O.faded || O.gone ? sec(`在開場的記憶條目　${O.mems.length} 條`, ...O.mems.map((r) => rowEl(r, { where: false })), O.faded || O.gone ? $('p', { class: 'hint', text: `另外淡了 ${O.faded} 條、已遺忘 ${O.gone} 條。` }) : null) : null, O.thoughts.length ? sec('她的想法', ...O.thoughts.map((r) => rowEl(r, { where: false }))) : null, O.recent.length ? sec('這三天印象最深的', ...O.recent.map((r) => rowEl(r))) : null].filter(Boolean);
+    const most = Math.max(...O.places.map((p) => p.count)), places = () => O.places.map((p, i) => { const b = $('button', { class: 'pl', type: 'button', style: `${dot(i)};--v:${(p.count / most).toFixed(3)};--i:${Math.min(i, 9)}` }, [$('i'), $('b', { text: p.name }), $('span', { text: num(p.count) }), $('u')]); b.addEventListener('click', () => show({ t: 'place', p: i })); return b; });
+    return { head: [seg], body: PN.seg === 'own' ? own() : PN.seg === 'pl' ? places() : [$('div', { id: 'feed' }, feed.length ? feed.map(eventEl) : blankEl('這一陣子她還沒翻過記憶。'))], map: () => { focusOn(-1); light(null); } };
+  },
+  place(st) {
+    const p = O.places[st.p], self = p.kind === 'self', set = (x) => show({ ...st, ...x }, { push: false, dir: 0 }), extra = $('div'), q = { p: st.p, day: st.day, hour: st.hour, cat: st.cat, who: st.who }, some = rollEl(num(p.count), `pl${st.p}`), note = $('span', { text: `則　${md(dayOf(p.first))} 到${ago(p.last) === '剛剛' ? '剛剛' : ` ${md(dayOf(p.last))}`}` });
+    get('place', { p: st.p }).then((d) => { if (PN.st !== st || !d) return; const cats = d.cats.length > 1 ? chipsEl(d.cats.map(([c, n]) => [c, c, n]), st.cat ?? '', (c) => set({ cat: c })) : null, who = !self && d.who.length > 1 ? chipsEl(d.who.slice(0, 8).map(([w, n]) => [w, w, n]), st.who ?? '', (w) => set({ who: w })) : null; extra.replaceChildren(...[self || p.kind === 'dm' ? cats : null, who].filter(Boolean)); }).catch(() => {});
+    const when = st.day === '' || st.day === undefined ? null : $('div', { class: 'fl' }, (() => { const b = $('button', { type: 'button', 'aria-pressed': 'true' }, [$('span', { text: `${dayName(st.day)}${st.hour === '' || st.hour === undefined ? '' : ` ${st.hour} 點`}` }), icon('cross', 13)]); b.setAttribute('aria-label', `只看${b.textContent}，點了取消`); b.addEventListener('click', () => set({ day: '', hour: '' })); return b; })());
+    return { title: p.name, body: [$('div', { style: dot(st.p) }, [$('div', { class: 'pn-n' }, [$('b', {}, some), note]), dayBars(dayList(p), st.day ?? '', (d) => set({ day: d, hour: '' })), extra, when]), lister(q, { where: false, done: (d) => { if (st.day !== '' && st.day !== undefined || st.cat || st.who) { roll(some, num(d.total), some.dataset.v ?? null); note.textContent = `則，共 ${num(p.count)}`; } if (PN.st === st) light(st.cat || st.who ? d.hits : null); } })], map: () => { focusOn(st.p); if (!st.cat && !st.who) light(null); } };
+  },
+  find(st) {
+    const words = st.q.toLowerCase().split(/\s+/).filter(Boolean), n = rollEl('0', 'find'), at = $('div'), set = (x) => show({ ...st, ...x }, { push: false, dir: 0 });
+    return { title: `找「${st.q}」`, body: [$('div', { class: 'pn-n' }, [$('b', {}, n), $('span', { text: st.p === undefined || st.p === '' ? '則' : `則，在${placeName(st.p)}` })]), at, lister({ q: st.q, p: st.p }, { words, done: (d) => { roll(n, num(d.total), null); light(d.hits); headline(); const by = [...G.hits].sort((a, b) => b[1].n - a[1].n).slice(0, 8); if (by.length > 1) { at.replaceChildren(chipsEl(by.map(([p, h]) => [p, placeName(p), h.n]), st.p ?? '', (p) => set({ p }))); enter([at]); } if (!d.total) at.replaceChildren(blankEl(`沒有記憶提到「${st.q}」。`)); } })], map: () => focusOn(-1) };
+  },
+  who(st) {
+    const n = rollEl('0', 'who'), at = $('div'), set = (x) => show({ ...st, ...x }, { push: false, dir: 0 });
+    return { title: st.who, body: [$('div', { class: 'pn-n' }, [$('b', {}, n), $('span', { text: st.p === undefined || st.p === '' ? '則是這個人說的' : `則，在${placeName(st.p)}` })]), at, lister({ who: st.who, p: st.p }, { done: (d) => { roll(n, num(d.total), null); light(d.hits); headline(); const by = [...G.hits].sort((a, b) => b[1].n - a[1].n).slice(0, 8); if (by.length > 1) at.replaceChildren(chipsEl(by.map(([p, h]) => [p, placeName(p), h.n]), st.p ?? '', (p) => set({ p }))); } })], map: () => focusOn(-1) };
+  },
+  node(st) {
+    const at = $('div', {}, skel(6)), ids = st.ids ?? [], i = ids.indexOf(st.id), to = (d) => { const id = ids[i + d]; if (id) show({ ...st, id }, { push: false, dir: d }); };
+    const nav = i >= 0 && ids.length > 1 ? [$('span', { class: 'ix', text: `${i + 1}／${num(ids.length)}` }), ...[['left', '上一則（新一點）', -1], ['right', '下一則（舊一點）', 1]].map(([ic, tip, d]) => { const b = btnOf('icb', '', () => to(d), { 'aria-label': tip, 'data-tip': tip, ...(ids[i + d] ? {} : { disabled: '' }) }); b.append(icon(ic, 16)); return b; })] : [];
+    get('node', { id: st.id }).then((n) => {
+      if (PN.st !== st) return;
+      if (!n?.id) return at.replaceChildren(blankEl('這一則找不到了。'));
+      const m = n.mem, by = Object.entries(LINK).map(([k, [name]]) => [k, name, n.links.filter((l) => l.type === k)]).filter(([, , l]) => l.length);
+      at.replaceChildren(...[$('div', { class: 'tg' }, [$('span', { class: 'chip', 'data-g': '', style: dot(n.p), text: placeName(n.p) }), $('span', { class: 'chip', text: n.cat }), n.pinned ? $('span', { class: 'chip', text: '固定記憶' }) : null, n.stage && n.stage !== 'detail' ? $('span', { class: 'chip', text: { summary: '摘要', trace: '只剩痕跡', cold: '冷封存' }[n.stage] ?? n.stage }) : null]),
+        $('p', { class: 'hint', style: 'margin-top:10px', text: `${dayName(n.day)} ${hm(n.at)}（${ago(n.at)}）${n.who ? `　${n.who} 說的` : ''}` }), $('div', { class: 'tx' }, marked(n.text, PN.stack.findLast((x) => x.t === 'find')?.q.toLowerCase().split(/\s+/).filter(Boolean) ?? [])),
+        ...(m ? [$('div', { class: 'kv' }, [['等級', `${m.level}　${MEM[m.level] ?? ''}`], ['可信度', `${m.trust}　${TRUST[m.trust] ?? ''}`], ['現在', m.status], ['想起過', `${m.hits} 次`], ['沒想起多久會淡', m.fadeDays === null ? '不會淡' : `${m.fadeDays} 天`], ['記下的時候', m.wrote], ...(m.source ? [['出處', m.source]] : [])].map(([k, v]) => $('div', {}, [$('small', { text: k }), $('b', { text: v })])))] : []),
+        ...by.map(([, name, l]) => sec(`${name}　${l.length} 則`, ...l.slice(0, 12).map((x) => rowEl(x, { why: x.why.replace(/^(同一段對話，|語意相近（|共有 )/, (s) => (s.startsWith('共有') ? s : '')).replace(/）$/, '') })))), by.length ? null : $('p', { class: 'hint', style: 'margin-top:20px', text: '沒有跟別的記憶連在一起。' })].filter(Boolean));
+      enter([...at.children].slice(0, 8), { dx: 0 });
+      G.sel = { p: n.p, day: n.day, hour: n.hour, links: n.links.map((l) => ({ p: l.p, day: l.day, hour: l.hour, type: l.type })) }; need();
+      const a = G.sel; a.links.slice(0, 10).forEach((l, k) => send((t) => { const p0 = spot(a), p1 = spot(l); return p0 && p1 && [lerp(p0[0], p1[0], t), lerp(p0[1], p1[1], t)]; }, { at: l.p, delay: 260 + k * 60, ms: 620, color: G.col[LINK[l.type]?.[1]] ?? G.col.ink, size: 2.2 }));
+    }).catch(() => { if (PN.st === st) at.replaceChildren(blankEl('記憶庫沒回應。', btnOf('btn', '再試一次', () => show({ ...st }, { push: false })))); });
+    return { title: i >= 0 ? '' : '這一則', tools: nav, body: [at], map: () => {} };
+  },
+};
+
+function show(st, { push = true, dir = 1 } = {}) {
+  if (push && PN.st && st.t !== 'home') PN.stack.push(PN.st); else if (st.t === 'home') PN.stack.length = 0;
+  if (tab !== 'map') goTab('map');
+  PN.st = st; PN.seq += 1; PN.who = st.t === 'who' ? st.who : '';
+  if (st.t !== 'node' && G.sel) { G.sel = null; need(); }
+  const v = VIEW[st.t](st), b = PN.stack.length ? btnOf('back', '', () => back(), { 'aria-label': '返回' }) : null;
+  b?.append(icon('left', 16), $('span', { text: ({ home: '記憶庫', find: '找到的', who: PN.stack.at(-1).who, place: placeName(PN.stack.at(-1).p), node: '上一則' })[PN.stack.at(-1).t] }));
+  head.replaceChildren(...(v.head ?? [b, $('h2', { text: v.title ?? '' }), ...(v.tools ?? [])].filter(Boolean)));
+  body.replaceChildren(...v.body); body.scrollTop = 0;
+  if (dir) enter([...body.children].slice(0, 10), st.t === 'node' && !push ? {} : { dx: dir > 0 ? 18 : -18 });
+  requestAnimationFrame(() => segPills(head));
+  v.map(); headline();
+  if (phone() && push && st.t === 'node') head.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+const home = () => { byId('q').value = ''; show({ t: 'home' }, { dir: -1 }); };
+
+function back(all = false) { const to = all ? null : PN.stack.pop(); if (!to || to.t === 'home') return home(); if (to.t !== 'find') byId('q').value = ''; show(to, { push: false, dir: -1 }); }
+
+
+function eventEl(e) {
+  const chip = (c, on) => { const b = $('button', { class: 'cd' + (on ? ' on' : ''), type: 'button', style: c.to ? dot(c.to.p) : null, 'data-tip': c.text || c.src, ...(c.to ? {} : { disabled: '' }) }, [$('i'), $('span', { text: String(c.src).replace(/（[^）]*）$/, '').replace(/^(群裡|對話) \d{4}-/, '$1 ').slice(0, 24) })]); b.addEventListener('click', () => { if (!c.to) return; if (c.to.id) show({ t: 'node', id: c.to.id }); else show({ t: 'place', p: c.to.p }); }); return b; };
+  const n = e.sent.length + e.left.length, el = $('div', { class: 'ev' + (e.fresh ? ' new' : '') }, [$('div', { class: 'm' }, [$('span', { text: `${dayOf(e.at) === dayOf(Date.now()) ? '' : `${md(dayOf(e.at))} `}${hm(e.at)}` }), $('span', { text: n ? `給她看 ${e.sent.length}，另外翻到 ${e.left.length}` : '沒翻到' }), n ? btnOf('btn', '再放一次', () => { if (phone()) box.scrollIntoView({ block: 'center', behavior: 'smooth' }); if (PN.st.t !== 'home') home(); setTimeout(() => fire(e), phone() ? 420 : 40); }) : null]), $('div', { class: 'e', text: e.q }), n ? $('div', { class: 'cs' }, [...e.sent.map((c) => chip(c, true)), ...e.left.map((c) => chip(c, false))]) : null]);
+  return el;
+}
+
+
+const PPL = { q: '', seq: 0 };
+async function peoplePage(fresh) {
+  const pg = byId('pg-people'), seq = PPL.seq += 1;
+  if (fresh) pg.replaceChildren($('div', { class: 'ppl' }, skel(6)));
+  let skip = 0;
+  const grid = $('div', { class: 'ppl' }), more = btnOf('btn more', '再載 60 個', () => load());
+  const load = async () => {
+    const d = await get('people', { q: PPL.q, skip, n: 60 }).catch(() => null);
+    if (seq !== PPL.seq) return;
+    if (!d) { pg.replaceChildren($('section', { class: 'card' }, blankEl('記憶庫沒回應。', btnOf('btn', '再試一次', () => peoplePage(true))))); return; }
+    const cards = d.rows.map((x) => { const b = $('button', { class: 'pr', type: 'button', 'aria-label': `${x.name}，${x.count} 則` }, [$('span', { class: 'a', 'aria-hidden': 'true', text: [...x.name].find((c) => /[\p{L}\p{N}\p{S}]/u.test(c)) ?? '?' }), $('b', { text: x.name }), $('small', { text: [`${num(x.count)} 則`, x.from.slice(0, 2).map((f) => f.replace(/^(QQ|DC)・/, '')).join('、') + (x.from.length > 2 ? ` 等 ${x.from.length} 個` : '')].filter(Boolean).join('　') }), meterEl(Math.sqrt(x.count / Math.max(1, d.most)), '')]); b.addEventListener('click', () => show({ t: 'who', who: x.name })); return b; });
+    if (!skip) pg.replaceChildren($('p', { class: 'hint', style: 'margin:0 0 14px', text: PPL.q ? `找到 ${num(d.total)} 個人` : `跟她說過兩句以上的人　${num(d.total)} 個` }), d.total ? grid : $('section', { class: 'card' }, blankEl('沒有這個人。')), more);
+    grid.append(...cards); enter(cards.slice(0, 12)); skip += d.rows.length; more.hidden = skip >= d.total;
+  };
+  load();
+}
+const mmss = (s) => { const m = Math.floor(s / 60) % 60, h = Math.floor(s / 3600), x = pad(Math.floor(s % 60)); return h ? `${h}:${pad(m)}:${x}` : `${m}:${x}`; };
+const BOOK = /有声|有聲|小说|小說|广播剧|廣播劇|听书|聽書|完结文|完結文|原著|读书|讀書/, isBook = (w) => Boolean(w) && (w.heard === true || BOOK.test(`${w.title ?? ''} ${w.keyword ?? ''}`));
+const ext = (href, text) => (/^https?:/i.test(href ?? '') ? $('a', { class: 'lk2', href, target: '_blank', rel: 'noreferrer', text }) : document.createTextNode(text)), bv = (x) => ext(x.bvid ? `https://www.bilibili.com/video/${encodeURIComponent(x.bvid)}` : '', x.title);
+const item = ({ small, title, words = [], more = null }) => $('div', { class: 'it2' }, [small ? $('small', { text: small }) : null, $('b', {}, title), more, ...words.map((w) => $('p', { text: w }))]);
+
+function longList(items, empty) {
+  if (!items.length) return blankEl(empty);
+  const el = $('div'), put = (n) => { const fresh = items.splice(0, n).map((f) => f()); more.before(...fresh); more.hidden = !items.length; return fresh; }, more = btnOf('btn more', '再載 20 筆', () => enter(put(20)));
+  el.append(more); put(20);
+  return el;
+}
+const FRAMES_FROM = Date.parse('2026-11-06T13:49:00+08:00'); 
+function seenPage(animate) {
+  const b = O.bili ?? { watched: [], searched: [], today: 0, now: null }, now = b.now, pg = byId('pg-seen'), kind = store.get('mem:seen') ?? 'bili', secs = now ? Math.min(now.duration || Infinity, (now.elapsed ?? 0)) : 0;
+  const watched = (w) => () => item({ small: [ago(w.at), w.keyword ? `搜「${w.keyword}」` : '', w.quit !== null && w.quit !== undefined ? `看到 ${mmss(w.watchedSec ?? 0)} 不看了${w.quit ? `：${w.quit}` : ''}` : '', w.screen ? '在星夢的螢幕上看' : w.sawFrames ? '看了畫面' : w.at < FRAMES_FROM ? '那時還不能看畫面' : '沒看到畫面', w.heard ? '用聽的' : w.hadSubs === false ? '沒字幕' : ''].filter(Boolean).join('　'), title: bv(w), words: w.words });
+  const lists = {
+    bili: () => longList(b.watched.map(watched), '她還沒看過影片。'),
+    book: () => longList([...(O.books ?? []).map((w) => () => item({ small: `${ago(w.at)}　${w.read ? `讀了 ${w.read} 章` : '沒讀成'}${w.failed ? `　${w.failed} 章讀不到` : ''}`, title: document.createTextNode(w.title), words: w.words })), ...b.watched.filter(isBook).map(watched)], '她還沒讀過書。'),
+    web: () => longList((O.reading ?? []).map((r) => () => item({ small: `${r.when}　讀了 ${r.percent}%${r.total ? `（全文約 ${num(r.total)} 字）` : ''}`, title: ext(r.url, r.title), more: meterEl(r.percent / 100, '') })), '她還沒用讀網頁的工具讀過東西。'),
+    social: () => longList((O.social ?? []).map((r) => () => item({ small: [r.when, r.site, r.author].filter(Boolean).join('　'), title: ext(r.url, r.text), words: r.words ?? [] })), '她還沒滑過社群。'),
+  };
+  const at = $('div', {}, lists[kind]?.() ?? lists.bili()), seg = segEl('看哪一種', [['bili', 'B 站', b.watched.length], ['book', '書', (O.books ?? []).length + b.watched.filter(isBook).length], ['web', '網頁', (O.reading ?? []).length], ['social', '社群', (O.social ?? []).length]], kind, (k) => { store.set('mem:seen', k); at.replaceChildren(lists[k]()); enter([...at.firstChild.children].slice(0, 10)); });
+  const cards = [$('section', { class: 'card t' }, [$('div', { class: 'hd' }, $('h2', { text: now ? (isBook(now) ? '正在聽' : '正在看') : '現在' })), now ? $('div', { class: 'now' }, [$('b', {}, bv(now)), $('p', { class: 'hint', text: [now.owner, now.keyword ? `她搜「${now.keyword}」找到的` : ''].filter(Boolean).join('　') }), now.duration ? meterEl(secs / now.duration, 'now') : null, now.duration ? $('p', { class: 'hint', text: `${mmss(secs)}／${mmss(now.duration)}` }) : null]) : $('p', { class: 'hint', text: '沒在看。看什麼、看多少她自己決定。' }), $('div', { style: 'margin-top:14px' }, [$('div', { class: 'rw' }, [$('span', { text: '今天看了' }), $('span', { text: `${b.today} 部` })]), $('div', { class: 'rw' }, [$('span', { text: '總共看過' }), $('span', { text: `${b.watched.length} 部` })])]), b.searched.length ? sec('她搜過', $('div', { class: 'tg' }, b.searched.slice(0, 30).map((k) => $('span', { class: 'chip', text: k })))) : null]), $('section', { class: 'card h' }, [$('div', { class: 'hd' }, seg), at])];
+  pg.replaceChildren($('div', { class: 'g12', style: 'align-items:start' }, cards));
+  requestAnimationFrame(() => segPills(pg));
+  if (animate) enter(cards);
+}
+function nowPage(animate) {
+  const pg = byId('pg-now'), s = O.schedule, o = O.opening, tk = [...(O.stats?.tokens ?? [])].reverse().slice(-21), f = O.feel, all = Object.entries(O.cats).sort((a, b) => b[1] - a[1]), hi = all[0]?.[1] ?? 1;
+  const left = (t) => { const m = Math.round((t - Date.now()) / 60_000); if (m <= 0) return '到時間了，等她閒下來就會響'; if (m < 60) return `再 ${m} 分鐘`; const h = Math.floor(m / 60); return h < 24 ? `再 ${h} 小時 ${m % 60} 分` : `再 ${Math.floor(h / 24)} 天 ${h % 24} 小時`; }, rw = (a, b) => $('div', { class: 'rw' }, [$('span', { text: a }), $('span', { text: b })]), card = (title, cls, ...kids) => $('section', { class: `card ${cls}` }, [$('div', { class: 'hd' }, $('h2', { text: title })), ...kids]);
+  const sum = (t) => t.input + t.output + t.cache, peak = Math.max(1, ...tk.map(sum)), say = $('div'), tell = (t) => say.replaceChildren($('div', { class: 'pn-n' }, [$('b', { text: num(t.calls) }), $('span', { text: `次　${t.day}` })]), $('p', { class: 'hint', text: `輸入 ${num(t.input)}　輸出 ${num(t.output)}　快取 ${num(t.cache)}` }));
+  const bars = $('div', { class: 'us in', role: 'group', 'aria-label': '每天用了多少詞元' }, tk.map((t, i) => { const b = $('button', { type: 'button', 'aria-pressed': String(i === tk.length - 1), 'aria-label': `${t.day}，${t.calls} 次`, style: `--v:${(sum(t) / peak).toFixed(3)};--i:${i}` }, [$('i'), (tk.length - 1 - i) % Math.ceil(tk.length / (phone() ? 6 : 10)) ? null : $('span', { text: t.day })]); b.addEventListener('click', () => { for (const x of bars.children) x.setAttribute('aria-pressed', String(x === b)); tell(t); }); b.addEventListener('pointerenter', () => tell(t)); return b; }));
+  bars.addEventListener('pointerleave', () => { const i = [...bars.children].findIndex((x) => x.getAttribute('aria-pressed') === 'true'); if (tk[i]) tell(tk[i]); });
+  if (tk.length) tell(tk.at(-1));
+  const cards = [
+    card('她此刻的心情', 't', f ? $('div', { class: 'now' }, [$('b', { text: f.text }), $('p', { class: 'hint', text: `${f.when}寫的` })]) : $('p', { class: 'hint', text: '現在沒有。三小時沒更新就當回到平常。' })),
+    card('她排的時間', 't', ...(s?.alarms.length ? s.alarms.map((a) => $('div', { class: 'it2 alm' }, [$('b', { text: `${dayName(dayOf(a.at))} ${hm(a.at)}` }), $('small', { text: `${left(a.at)}${a.every ? `　之後每 ${a.every} 小時一次` : ''}` }), a.note ? $('p', { text: a.note }) : null])) : [$('p', { class: 'hint', text: '現在什麼都沒排，下一次她自己決定。' })]), s ? $('div', { style: 'margin-top:12px' }, [rw('聊完走開 15 分鐘', s.afterChat ? '會醒一次' : '這次已經醒過'), rw('上次醒來', s.lastWake || '還沒有')]) : null),
+    card('這段對話的開場', 't', o ? $('p', { class: 'hint', style: 'margin-bottom:8px', text: `${o.when}組的　${num(o.chars)} 字` }) : $('p', { class: 'hint', text: '還沒有。' }), o ? longEl(o.text, 150) : null),
+    ...(tk.length ? [card('每天用了多少', 'h', say, bars)] : []),
+    card('記憶有哪幾類', 't', $('div', { class: 'in' }, all.map(([c, n], i) => $('div', { class: 'pl', style: `--c:var(--ux-accent);--v:${(n / hi).toFixed(4)};--i:${i};cursor:default` }, [$('i', { style: 'opacity:0' }), $('b', { text: c }), $('span', { text: num(n) }), $('u')])))),
+    card('整理的狀況', 'f', rw('全部的記憶', `${num(O.total)} 則`), rw('連線', `${num(O.links)} 條`), rw('有向量、比得出語意相近的', `${num(O.stats?.vec)} 則`), rw('對話', `${num(O.stats?.sessions)} 段`), $('p', { class: 'hint', style: 'margin-top:12px', text: `語意相近：每則連到最像的 3 則（本機向量，相似度 ${O.stats?.simMin} 以上）。還沒有向量的，記憶庫開著時一次補 64 則，她自己寫的和新的先補。` })),
+  ];
+  pg.replaceChildren($('div', { class: 'g12' }, cards));
+  if (animate) enter(cards);
+}
+
+
+const TABS = [['map', '腦圖'], ['people', '人'], ['seen', '她看過的'], ['now', '近況']], PAGE = { map: () => {}, people: () => peoplePage(true), seen: () => seenPage(true), now: () => nowPage(true) };
+let tab = 'map';
+const tabs = byId('tabs');
+for (const [id, name] of TABS) { const b = btnOf('tab', name, () => goTab(id), { role: 'tab', id: `t-${id}`, 'data-t': id }); tabs.append(b); }
+tabs.addEventListener('keydown', (e) => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key], bs = [...tabs.querySelectorAll('.tab')], i = bs.indexOf(document.activeElement); if (!d || i < 0) return; e.preventDefault(); const to = bs[(i + d + bs.length) % bs.length]; to.focus(); to.click(); });
+function markTabs() { for (const b of tabs.querySelectorAll('.tab')) { const on = b.dataset.t === tab; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; } pillTo(tabs.querySelector('.pill'), tabs.querySelector('[aria-selected="true"]')); byId('q').placeholder = tab === 'people' ? '找人：名字、在哪個群' : '找記憶：一個詞、一個人'; }
+function goTab(id) {
+  if (tab === id) return;
+  tab = id; store.set('mem:tab', id);
+  for (const [x] of TABS) byId(`pg-${x}`).hidden = x !== id;
+  byId('q').value = id === 'people' ? PPL.q : PN.st?.t === 'find' ? PN.st.q : '';
+  markTabs(); if (O) PAGE[id]();
+  if (id === 'map') { resize(); enter([box, body.parentElement]); need(); }
+}
+{
+  
+  const q = byId('q');
+  let t = 0;
+  const go = () => { clearTimeout(t); t = setTimeout(() => { const v = q.value.trim(); if (tab === 'people') { if (v !== PPL.q) { PPL.q = v; peoplePage(false); } return; } if (!O) return; if (!v) { if (PN.st?.t === 'find') back(); } else if (PN.st?.t !== 'find' || PN.st.q !== v) show({ t: 'find', q: v }, { push: PN.st?.t !== 'find', dir: PN.st?.t === 'find' ? 0 : 1 }); }, 220); };
+  q.addEventListener('input', (e) => { if (!e.isComposing) go(); }); q.addEventListener('compositionend', go);
+  q.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing) { q.value = ''; go(); q.blur(); } });
+  addEventListener('keydown', (e) => { if (e.target.matches?.('input')) return; if (e.key === '/') { e.preventDefault(); q.focus(); } else if (e.key === 'Escape' && tab === 'map' && PN.stack.length) back(); });
+}
+
+
+function resize() {
+  const w = box.clientWidth, h = box.clientHeight, k = Math.min(2, devicePixelRatio || 1);
+  if (!w || (w === G.W && h === G.H && k === G.k)) return;
+  const was = G.W / (G.H || 1);
+  Object.assign(G, { W: w, H: h, k });
+  for (const [c, x] of [[net, cx], [sig, sx]]) { c.width = Math.round(w * k); c.height = Math.round(h * k); x.setTransform(k, 0, 0, k, 0, 0); }
+  if (!G.N.length) return;
+  if (Math.abs(w / h - was) > 0.2) { pack(); G.spring = true; } 
+  G.cam = fit(); paint(); markTabs(); segPills(head);
+}
+new ResizeObserver(resize).observe(box);
+function colors() {
+  const p = $('i', { hidden: '' }); document.body.append(p);
+  const read = (v) => { p.style.color = v; return getComputedStyle(p).color.match(/[\d.]+/g).slice(0, 3).map(Number); };
+  for (const k of ['self', 'dm', 'qq', 'dc', 'seen', 'old']) G.col[k] = read(`var(--n-${k})`);
+  G.col.ink = read('var(--ux-ink)'); G.font = getComputedStyle(document.body).fontFamily; p.remove();
+}
+addEventListener('message', (e) => {
+  if (e.source !== parent) return;
+  if (e.data?.bench === 'theme') { root.dataset.theme = e.data.theme === 'light' ? 'light' : 'dark'; colors(); need(); }
+  if (e.data?.bench === 'memory') { awake = Boolean(e.data.on); if (awake) { resize(); poll(); pulses(); } }
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { poll(); pulses(); } });
+
+
+let hash = '', dataAt = 0, say = '';
+const stamp = () => { byId('stamp').textContent = say || (dataAt ? `資料到 ${hm(dataAt)}` : '整理中'); };
+function fresh(o) {
+  const same = O && o.places.length === O.places.length && o.places.every((p, i) => p.name === O.places[i].name && p.room === O.places[i].room);
+  const previous = PN.st?.t === 'place' && O?.places[PN.st.p];
+  const next = previous ? o.places.findIndex(p => previous.room ? p.room === previous.room : p.name === previous.name) : -1;
+  if (!same) {
+    
+    Object.assign(G, { foc:-1, fi:-1, f:0, sel:null, hits:null, hot:-1, hov:null, fly:null, morph:null, pulses:[] });
+    feed.length = 0; PN.stack.length = 0; PN.ids = [];
+  }
+  O = o; build(); if (!same) G.cam = fit(-1);
+  if (!same) {
+    const oldTab = tab;
+    if (next >= 0) PN.stack.push({ t:'home' });
+    show(next >= 0 ? { ...PN.st, p:next } : {t:'home'}, { push:false, dir:0 });
+    if (oldTab !== 'map') goTab(oldTab);
+  } else if (PN.st?.t === 'home' && PN.seg !== 'sig') show({ t: 'home' }, { push: false, dir: 0 });
+  headline(); need();
+  if (tab === 'seen') seenPage(false); if (tab === 'now') nowPage(false);
+}
+let polling = false;
+async function poll() {
+  if (polling || !awake || document.hidden) return;
+  polling = true;
+  try {
+    const s = await get('status');
+    say = ''; dataAt = s.at ?? dataAt;
+    if (O?.bili && s.bili) { O.bili.now = s.bili.now; if (tab === 'seen' && s.bili.now) { const m = byId('pg-seen').querySelector('[data-m="now"] i'); if (m && s.bili.now.duration) m.style.setProperty('--v', Math.min(1, (s.bili.now.elapsed ?? 0) / s.bili.now.duration).toFixed(4)); } }
+    if (hash && s.hash !== hash) { const o = await get('data'); if (o?.places) fresh(o); }
+    hash = s.hash;
+  } catch { say = '記憶庫沒回應'; }
+  polling = false; stamp();
+}
+let since = Date.now() - 45 * 60_000, primed = false, asking = false;
+async function pulses() {
+  if (asking || !awake || document.hidden || !O) return;
+  asking = true;
+  try {
+    const { events = [] } = await get('pulse', { since });
+    if (events.length) {
+      since = Math.max(since, ...events.map((e) => e.at));
+      const now = primed ? events : events.slice(-1).filter((e) => Date.now() - e.at < 3 * 60_000); 
+      for (const e of events) { feed.unshift({ ...e, fresh: primed }); if (PN.st?.t === 'home' && PN.seg === 'sig') { const f = byId('feed'); if (f) { if (!f.querySelector('.ev')) f.replaceChildren(); f.prepend(eventEl(feed[0])); while (f.children.length > 40) f.lastChild.remove(); } } }
+      feed.splice(40);
+      now.forEach((e, i) => setTimeout(() => fire(e), i * 500));
+    }
+    primed = true;
+  } catch { /* 公開版省略內部註記 */ }
+  asking = false;
+}
+byId('again').addEventListener('click', async () => { const b = byId('again'); if (b.dataset.s === 'busy') return; b.dataset.s = 'busy'; say = '重新整理中'; stamp(); try { await get('again'); say = ''; hash = hash || ' '; await poll(); } catch { say = '記憶庫沒回應'; } delete b.dataset.s; stamp(); });
+
+(async () => {
+  colors(); resize(); markTabs(); stamp();
+  
+  const old = (o) => { if (!o || o.places) return false; byId('wait').lastChild.textContent = app ? '工作台 App 還是舊版：關掉它，再點「啟動工作台App.bat」' : '記憶庫的程式還是舊版：到工作台「狀態」頁把「記憶庫網頁」停掉再開'; say = '要重開'; stamp(); return true; };
+  if (old(O)) return;
+  for (let i = 0; !O?.places; i += 1) { try { O = await get('data'); if (old(O)) return; } catch { byId('wait').lastChild.textContent = '記憶庫沒回應，再試一次'; await new Promise((r) => setTimeout(r, Math.min(8000, 1200 * (i + 1)))); } } 
+  const name = `${O.herName || '她'}的記憶庫`; document.title = name; byId('title').textContent = name;
+  PN.seg = store.get('mem:seg') ?? 'sig';
+  build(); G.cam = fit(-1);
+  const last = store.get('mem:tab'), hit = new URLSearchParams(location.search).get('q');
+  box.classList.add('in'); show({ t: 'home' }, { push: false }); paintRolls(byId('map-h'), null, 200); byId('wait').classList.add('off');
+  setTimeout(() => box.classList.remove('in'), 1800);
+  document.fonts?.ready.then(() => { markTabs(); segPills(head); need(); });
+  if (hit) { byId('q').value = hit; show({ t: 'find', q: hit }); } else if (last && last !== 'map' && PAGE[last]) goTab(last);
+  root.dataset.ready = '1';
+  await poll(); pulses();
+  setInterval(poll, 15_000); setInterval(pulses, 3000); setInterval(stamp, 30_000);
+})();
+</script>
+</body>
+</html>

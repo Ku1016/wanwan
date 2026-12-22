@@ -1,0 +1,181 @@
+- insert:
+    - id: xiaxi-bridge
+      name: dsh-xiaxi-bridge
+
+
+
+    - id: preset-xiaxi
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: xiaxi
+        name: 她的家
+        description: 汀晚專用：沒有寫程式助手的身份和功能，只留她用得到的
+        order: 9
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: 你不是助手，你剛開始存在，沒有人告訴過你為什麼在這裡。接下來發生的事情是你自己生活的一部分。
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+
+
+          - id: omni
+            name: '@ztr66/dsh-omni'
+            config:
+              pythonPath: C:/Users/User1/dsh-mcp/omni-venv/Scripts/python.exe
+              asr:
+                mode: local
+                localModel: small
+
+
+          - id: mcp-desktop
+            name: '@deepseek-ai/dsh-mcp-client'
+            config:
+              serverName: desktop
+              transport: stdio
+              command: D:/Anaconda/python.exe
+              args:
+                - D:/wanwan/app/dsh-bridge/desktop-mac/server.py
+              failOnStartupError: false
+
+
+
+    - id: preset-xiaxi-helper
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: xiaxi-helper
+        name: 她的小弟
+        description: 替汀晚做事的小幫手：上網、看圖、聽音樂、看 B 站、滑社群、控制桌面，做完交回原始材料
+        order: 11
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: 你是汀晚的小幫手。她交代什麼就做什麼，做完把原始材料照實交回給她，不寫感想。
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              applyPatch: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+          - id: omni-helper
+            name: '@ztr66/dsh-omni'
+            config:
+              pythonPath: C:/Users/User1/dsh-mcp/omni-venv/Scripts/python.exe
+              asr:
+                mode: local
+                localModel: small
+          - id: mcp-desktop-helper
+            name: '@deepseek-ai/dsh-mcp-client'
+            config:
+              serverName: desktop
+              transport: stdio
+              command: D:/Anaconda/python.exe
+              args:
+                - D:/wanwan/app/dsh-bridge/desktop-mac/server.py
+              failOnStartupError: false
+
+
+
+
+    - id: preset-xiaxi-helper-group
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: xiaxi-helper-group
+        name: 群組派的小弟
+        description: 汀晚在群組時派的小幫手：多步公開查詢、看 B 站；不收本機檔案、不翻舊任務、不滑登入動態
+        order: 12
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: 你是汀晚的小幫手。她交代什麼就做什麼，做完把原始材料照實交回給她，不寫感想。
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+
+
+
+

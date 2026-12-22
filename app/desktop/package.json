@@ -1,0 +1,14 @@
+{
+  "name": "tingwan-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "汀晚工作台的 Windows App（Electron，SPEC FR-28 工作台）：開一個視窗看 http://127.0.0.1:3015，工作台沒開就順便開",
+  "type": "module",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "45.2.3"
+  }
+}
