@@ -46,10 +46,11 @@ export const usableHabits = (list) => withoutAt(withoutBlanks(list)).filter((e) 
 
 
 
-export async function pickHabits(chat, { ask = askModel, file = EXPRESSIONS.file, rand = Math.random, own: own0 = [], now = Date.now() } = {}) {
+export async function pickHabits(chat, { ask = askModel, file = EXPRESSIONS.file, rand = Math.random, own: own0 = [], now = Date.now(), allow } = {}) {
   await twReady 
-  const own = usableHabits(own0) 
-  const list = own.length >= LIVE.own ? own : [...own, ...usableHabits(readExpressions(file))], lines = replyLines(chat)
+  const compatible = r => !allow || allow(r.style)
+  const own = usableHabits(own0).filter(compatible) 
+  const list = own.length >= LIVE.own ? own : [...own, ...usableHabits(readExpressions(file)).filter(compatible)], lines = replyLines(chat)
   if (!list.length || !lines.length) return []
   const q = grams(String(chat).split('\n').slice(-3).map((l) => l.replace(/^[^：:]{1,40}[：:]/, '')).join(' '))
   const score = (e) => { const g = grams(e.situation + e.style); let n = 0; for (const x of g) if (q.has(x)) n += x.length; return n / Math.sqrt(g.size + 4) }

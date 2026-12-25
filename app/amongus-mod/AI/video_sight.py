@@ -17,7 +17,8 @@ import tempfile
 import cv2
 import numpy as np
 
-from video_chat import TMP, ocr, speaker
+from safe_write import TIME_SLACK, evenly, fresh, moment, new_file, retrieve, time_gap
+from video_chat import TMP, ocr, save_crop, speaker
 from video_scan import ME, parse_names
 from video_where import SURE, load_map, room_at
 
@@ -61,6 +62,7 @@ def rounds(walking, t, starts):
 def scan(video):
     cv2.setNumThreads(1)
     base = os.path.splitext(video)[0]
+    out = fresh(base + '.sight.jsonl')  # 已經讀過的不覆蓋
     with open(base + '.csv', encoding='utf-8') as f:
         rows = list(csv.DictReader(f))
     with open(base + '.where.csv', encoding='utf-8') as f:
@@ -70,6 +72,7 @@ def scan(video):
     with open(base + '.meetings.csv', encoding='utf-8') as f:
         my_slots = {round(float(r['start']), 1): int(r['my_slot']) for r in csv.DictReader(f) if r.get('my_slot', '').isdigit()}
     t = np.array([float(r['t']) for r in rows])
+    evenly(base + '.csv', t, HZ)
     walking = np.array([float(r['rep_n']) > 0.5 for r in rows])
     spans = rounds(walking, t, [c['start'] for c in chats])
     want = {}      # 列 → 第幾場會議
@@ -79,26 +82,32 @@ def scan(video):
                 want[i] = m
     os.makedirs(TMP, exist_ok=True)
     tmp = tempfile.mkdtemp(prefix='sight_', dir=TMP)
-    cap = cv2.VideoCapture(video)
-    order = sorted(want)
-    k, crops = 0, {}   # crops：檔名 → (列, x, y)
-    while k < len(order):
-        if not cap.grab():
-            break
-        now = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
-        if now + 0.02 < t[order[k]]:
-            continue
-        i = order[k]
-        k += 1
-        _, img = cap.retrieve()
-        for j, p in enumerate(parse_names(rows[i]['names'])):
-            x, y, w = int(p[0]), int(p[1]), int(p[2])
-            x0, x1, y0, y1 = max(0, x - w // 2 - PAD), min(1280, x + w // 2 + PAD), max(0, y - 14), min(720, y + 14)
-            name = f'{i:06d}_{j:02d}.png'
-            cv2.imwrite(os.path.join(tmp, name), label_image(img[y0:y1, x0:x1]))
-            crops[name] = (i, x, y)
-    text = ocr(tmp)
-    shutil.rmtree(tmp, ignore_errors=True)
+    try:  # 不管怎麼離開（看完、沒看完、辨識出錯、被按掉），裁下來的小圖都清掉
+        cap = cv2.VideoCapture(video)
+        order = sorted(want)
+        k, crops, now = 0, {}, None  # crops：檔名 → (列, x, y)；now：剛抓到的那一幀是第幾秒
+        while k < len(order):
+            if not cap.grab():
+                break
+            now = moment(cap, video, now)
+            if now + 0.02 < t[order[k]]:
+                continue
+            i = order[k]
+            k += 1
+            img = retrieve(cap, video)
+            if time_gap(cap, t[i]) > TIME_SLACK:  # 影片中間掉了一段、沒寫時間：這一幀不是那一列的畫面
+                raise SystemExit(f'{video} 讀不到第 {t[i]:.1f} 秒的畫面：影片壞了、中間掉了一段，或沒寫時間。沒有存檔；確定影片沒問題再重跑。')
+            for j, p in enumerate(parse_names(rows[i]['names'])):
+                x, y, w = int(p[0]), int(p[1]), int(p[2])
+                x0, x1, y0, y1 = max(0, x - w // 2 - PAD), min(1280, x + w // 2 + PAD), max(0, y - 14), min(720, y + 14)
+                name = f'{i:06d}_{j:02d}.png'
+                save_crop(os.path.join(tmp, name), label_image(img[y0:y1, x0:x1]))
+                crops[name] = (i, x, y)
+        if k < len(order):  # 該看的幀沒看完：影片打不開、壞了，或讀到一半停了，不存半份
+            raise SystemExit(f'{video} 只看了 {k}／{len(order)} 幀：影片打不開、壞了，或讀到一半停了。沒有存檔；確定影片沒問題再重跑。')
+        text = ocr(tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     maps, matched = {}, 0
     seen = [{} for _ in chats]
     by_row = {}
@@ -120,7 +129,7 @@ def scan(video):
             dx, dy = (x - ref[0]) / PX_PER_UNIT, -(y - ref[1]) / PX_PER_UNIT
             at = (round(pos[0] + dx, 1), round(pos[1] + dy, 1)) if pos else (None, None)
             seen[m].setdefault(s, []).append([round(float(t[i]), 1), at[0], at[1], room_at(mp, *at) if pos else None, round(dx, 1), round(dy, 1)])
-    with open(base + '.sight.jsonl', 'w', encoding='utf-8') as f:
+    with new_file(out) as f:
         for m, c in enumerate(chats):
             a, b = spans[m]
             f.write(json.dumps({'start': c['start'], 'from': round(float(t[a]), 1) if a < b else None, 'secs': round(float(walking[a:b].sum()) / HZ, 1),

@@ -397,14 +397,22 @@ function freshMove(said,own,rows,room,now,aim) {
 }
 
 
-function writerEvidence(hits, group, place, room, places = [place]) {
+function writerEvidence(hits, group, place, room, places = [place], statement) {
   const lines = [], own = []
   
   const eligible = hits.filter(h => h.ranked && (!group || (place && h.channel === 'group' && (h.room && room ? h.room === room : places.includes(h.place)))))
   const answers = eligible.filter(h => h.reply).sort((a,b) => Number(!!b.matched) - Number(!!a.matched))
-  const order = group ? new Set([answers.find(h => !h.estimated), eligible.find(h => h.mine), ...answers, ...eligible]) : eligible
+  const origin=eligible.find(h=>h.origin)
+  if (statement && !origin) {
+    lines.push(statement.text)
+    own.push(...statement.own)
+  }
+  
+  const other=origin?.claim && eligible.find(h=>!h.origin && h.claim?.term===origin.claim.term)
+  const order = group ? new Set([origin, answers.find(h => !h.estimated), other, eligible.find(h => h.mine), ...answers, ...eligible]) : eligible
   for (const h of order) {
     if (!h) continue
+    if (h.mine && own.includes(h.text) || h.reply && own.includes(h.reply)) continue
     const source = h.channel === 'dm' ? '私訊' : h.channel === 'group' ? '群組' : '記憶'
     const line = `${source} ${h.line}`
     if ([...lines, line].join('\n').length > 300) continue
@@ -1074,7 +1082,7 @@ export async function maiRound(c) {
   const parts = []
   const system = maiSystem(c.dir, { parts, group, dailyChat: c.dailyChat, model: c.model, brains: c.brains, trim: c.trim })
   const chat = String(c.chatLines(group ? MAI.groupLines : MAI.privateLines) ?? '').trim()
-  let audience = group && c.groupAudience?.(c.lessonPlace, /晚晚/.test(text + chat))
+  let audience = group && c.groupAudience?.(c.lessonPlace, /晚/.test(text + chat))
   const lines = group ? batchLines(text).map(l => addressLine(l, audience)) : []
   const openingAudience = audienceFact(lines, audience, text)
   let searchedTalk = false
@@ -1164,13 +1172,26 @@ export async function maiRound(c) {
   const songRoom = group && c.lessonPlace
   
   const requested = batch => Boolean(songRoom && batch.some(l => l.id && c.groupSongs?.asked(songRoom, l.id)))
+  
+  const answered = batch => Boolean(songRoom && batch.some(l => l.id && c.groupSongs?.answered?.(songRoom, l.id)))
   let songTurn = group ? requested(lines) : kind === 'user' && songTopic(heard, c.takeSongTopic?.())
   
   const progressOf = l => songRoom && l?.id && c.groupSongs?.progress?.(songRoom, l.id)
+  
+  const songNews = songRoom && toldParts(text).some(t => t.includes('）（翻唱）'))
+  
+  
+  let unsent
+  const unsentSong = () => {
+    if (!songRoom || songNews || lines.some(l => /[歌唱]/u.test(toTw(l.text)))) return null
+    unsent ??= c.unsentSong?.(songRoom) ?? {}
+    return unsent
+  }
   const songBoard = () => {
     const asks = lines.filter(progressOf)
     
-    return songRoom && (songTurn || asks.length===1) && songStateLine(c, {aim:asks.length===1 ? asks[0] : null}, !songTurn)
+    if (songRoom && (songTurn || asks.length===1)) return songStateLine(c, {aim:asks.length===1 ? asks[0] : null}, !songTurn)
+    return unsentSong()?.line
   }
   let songSteps = 0
   const requests = groupPerformance(c)
@@ -1199,6 +1220,7 @@ export async function maiRound(c) {
   const lessons = { place: group ? c.lessonPlace || '' : null, board: [] }
   lessons.lessonText = group ? voices.map(newWords).join('\n') : told.map(privateLessonText).join('\n')
   progress('plan')
+  const precheckUntil=performance.now()+2000
   const [facts, meme, found, performanceFact] = await Promise.all([
     readBoard(() => withLessonContext(lessons, () => c.pending?.(kind, group ? batchSaid(lines) : heard ?? ''))),
     group && c.memeBoard ? readBoard(() => c.memeBoard(voices)) : '',
@@ -1298,7 +1320,22 @@ export async function maiRound(c) {
   let resumeRead
   const resumeFor = round => c.resume && readBoard(() => c.resume(round, currentBoard, commit => { resumeRead = commit }))
   const chosenBoard = original === callbacks ? currentBoard : [...boardHead, callbacks, ...boardTail].filter(Boolean).join('\n\n')
-  const board = [chosenBoard, await resumeFor(c)].filter(Boolean).join('\n\n')
+  const resumed = await resumeFor(c)
+  const shown=[chosenBoard,resumed,chat,event].filter(Boolean).join('\n')
+  let statement
+  if (group && c.selfEvidence && !prior && !latestScope?.batch && !docScope && !expired() &&
+      !c.inbox?.length && performance.now()<precheckUntil) {
+    const called=lines.filter(l=>l.called), line=called[0]
+    if (called.length===1 && line.id && !otherAddress(line) && lines.filter(l=>l.id===line.id).length===1) {
+      try {
+        const proof=c.selfEvidence({room:c.lessonPlace,line,visible:shown,deadline:precheckUntil})
+        if (proof && performance.now()<precheckUntil) statement={...proof,line}
+      } catch { /* 公開版省略內部註記 */ }
+    }
+  }
+  const association = statement?.text || (c.retired?.() || c.inbox?.length || c.pics?.length || prior ? '' :
+    c.episode?.(kind,heard,shown))
+  const board = [chosenBoard, resumed, association].filter(Boolean).join('\n\n')
   if (c.retired?.()) return
   
   const photo = !group && kind === 'user' && heard?.trim() && !sent && !c.pics?.length && !c.inbox?.length ? c.previousPhoto : ''
@@ -1316,7 +1353,18 @@ export async function maiRound(c) {
   const reviews = createReviews(rec), observeTool = toolObserver(rec)
   let recentShown = Boolean(recentFact), recheckEarlier = false
   
+  function checkStatement(keep=true,pass) {
+    if (!statement) return
+    try {
+      if (keep && !c.inbox?.length && !latestScope?.batch && !readScope && !docScope && !sawToolMedia &&
+          !used.some(u=>u.allow || u.read) && statement.valid(pass)) return statement
+    } catch { /* 公開版省略內部註記 */ }
+    messages[1].content=messages[1].content.replace(statement.text,'')
+    statement=undefined
+  }
+  
   function clearPrior() {
+    checkStatement(false)
     if (recentShown) {
       recentShown = false
       recheckEarlier = true
@@ -1328,6 +1376,79 @@ export async function maiRound(c) {
   let personSeen = null, personStart = 0
   let evidence = [] 
   const searches = [] 
+  const checkedLookups=new Map(), corrections=[]
+  
+  function reconcileAnswers(hits,corrected) {
+    if (corrected) {
+      if (statement?.row && corrected(statement.row)) checkStatement(false)
+      for (const earlier of searches) for (const h of earlier) h.claim?.reconcile(corrected)
+      corrections.push(corrected)
+    }
+    for (const h of hits) if (h.claim) for (const check of corrections) h.claim.reconcile(check)
+  }
+  
+  function lookupReceipts() {
+    const start=personStart, batch=lines.slice(start), called=batch.filter(l=>l.called)
+    const receipts=[], stage={}
+    for (const line of called) {
+      if (!line.id || otherAddress(line) || batch.filter(l=>l.id===line.id).length!==1) continue
+      try {
+        const receipt=c.selfEvidence?.({room:c.lessonPlace,line,visible:shown,manual:true,stage})
+        if (receipt?.mentions) receipts.push({line,receipt})
+      } catch { /* 公開版省略內部註記 */ }
+    }
+    return hit=>{
+      const {term,at,valid}=hit.claim
+      const named=receipts.filter(x=>x.receipt.mentions(term))
+      
+      const targets=named.length || receipts.length!==called.length ? named : receipts.filter(x=>x.receipt.generic)
+      
+      const available=()=>start===personStart && !c.inbox?.length && !readScope && !docScope && !latestScope?.batch &&
+        !sawToolMedia && !c.toolPics?.length && !used.some(u=>u.allow || u.read) && valid()
+      hit.live=pass=>available() && (!called.length || targets.some(x=>x.receipt.valid(at,pass)))
+      hit.forReply=(aim,explicit,pass)=>Boolean(aim && (explicit || called.length===1) && available() &&
+        targets.some(x=>x.line===aim && x.receipt.valid(at,pass)))
+    }
+  }
+  
+  function liveLookup(content,hits,pass={},entry) {
+    const lost=new Set()
+    for (const h of hits) if (h.claim && !h.live?.(pass)) {
+      lost.add(h.line)
+      h.forReply=undefined 
+    }
+    if (!lost.size) return content
+    const kept=[], numbers=new Map()
+    for (const [i,line] of content.split('\n').entries()) {
+      if (!lost.has(line.replace(/^\[m[\da-f]+-\d+\] /u,''))) numbers.set(i+1,kept.push(line))
+    }
+    if (entry?.guide) {
+      const index=[]
+      for (const [,n,id] of entry.guide.matchAll(/(\d+)=(m[\da-f]+-\d+)/gu)) {
+        if (numbers.has(Number(n))) index.push(numbers.get(Number(n))+'='+id)
+      }
+      entry.guide=index.length ? entry.guide.slice(0,entry.guide.indexOf('：')+1)+index.join('、')+'。' : ''
+    }
+    return kept.join('\n')
+  }
+  
+  function prepareLookups(available,pass) {
+    let guide=''
+    for (const [message,entry] of checkedLookups) {
+      const {hits}=entry
+      message.content=liveLookup(message.content,hits,pass,entry)
+      if (entry.pending) {
+        const start=reviews.guide.length
+        message.content=reviews.label(message.content,hits.filter(h=>!h.claim || h.ranked),MAI.memChars)
+        entry.guide=reviews.guide.slice(start)
+        entry.pending=false
+      }
+      guide+=entry.guide
+    }
+    if (!reviews.active) return available
+    return available.map(t=>['reply','wait'].includes(t.function.name) ?
+      {...t,function:withExtras(t.function,false,{active:true,guide})} : t)
+  }
   
   const seenPics = new Set(), invalidFaces = new Set(), checkedPics = new Set()
   
@@ -1448,6 +1569,7 @@ export async function maiRound(c) {
     const gptGroup = tracked && c.model === GPT.model
     const understood = gptGroup && fixFocus && target && match?.line === target && !collected
     let a = replyArgs(f, { group, analysis: `${args.chat_anlyze ?? ''}${woke}${conflict ? '' : contact}${collected}`, intent: args.intent, style, at: stamp, bold, ask: group && c.groupAsk?.() ? GROUP_ASK : '' })
+    if (c.selectStyle) a=c.selectStyle(a)
     if (usesGeminiStyle(c.model)) {
       a.samples = uniqueCues(a.samples)
       a.chat = calmTail(a.chat, ASKS_TAIL.test(a.target) || told.some(t => ASKS_TAIL.test(t)))
@@ -1474,13 +1596,11 @@ export async function maiRound(c) {
     if (conflict) a.wakeCheck = `這段心裡話是草稿。實際的群組紀錄和它有出入，這次是你自己醒來。${contact}`
     const ability = abilityFact(toTw(String(args.chat_anlyze ?? '')), c, used, searchTools)
     let recalled = { text:'', own:[] }
-    for (const hits of searches) {
-      recalled = writerEvidence(hits, group, f.place, c.lessonPlace, f.places)
-      if (recalled.text) break
-    }
-    if (c.inbox?.length) clearPrior()
-    if (!recalled.text && prior && aim === prior.line) recalled = prior.proof
-    if (recalled.text) a.recall = recalled.text
+    
+    const requested=String(args.msg_id ?? '').trim()
+    const intended=!requested ? aim : /^(?:[#回]?\d+|\[\d+\]|［\d+］)$/u.test(requested) && target
+    const bound=statement && intended===statement.line
+    if (!bound) checkStatement(false)
     const names = [...new Set(String(f.chat ?? '').split('\n').map((l) => /^(?:\[[^\]]*\]\s*)?([^：:]{1,40})[：:]/.exec(l.trim())?.[1]).filter((n) => n && n !== '你'))] 
     
     
@@ -1518,16 +1638,34 @@ export async function maiRound(c) {
       for (const s of x.samples) counts[sourceOf(s)]++
       return counts
     }
+    let sent=a
+    const remembered=new Set()
     const write = async (x, words = [], why = '') => {
       if (expired()) return { res: {}, said: '', raw: '' }
-      if (prior && c.inbox?.length) {
-        if (recalled === prior.proof) x = { ...x, recall: '' }
-        clearPrior()
+      if (c.inbox?.length) clearPrior()
+      const pass={}, self=checkStatement(bound,pass)
+      recalled={text:'',own:[]}
+      for (const hits of searches) {
+        const current=hits.filter(h=>!h.claim || h.forReply?.(intended,requested,pass))
+        recalled=writerEvidence(current,group,f.place,c.lessonPlace,f.places,self)
+        if (recalled.text) break
       }
+      if (!recalled.text && self) recalled=self
+      if (!recalled.text && prior && aim===prior.line) recalled=prior.proof
+      
+      if (remembered.size) {
+        const keep=s=>!remembered.has(s) || recalled.own.includes(s)
+        x={...x,used:x.used.filter(keep)}
+        words=words.filter(keep)
+      }
+      for (const s of recalled.own) remembered.add(s)
+      if (recalled.text || x.recall) x={...x,recall:recalled.text}
+      if (c.selectStyle) x=c.selectStyle(x)
       if (group && f.sampleBot) {
         x.samples = [...x.samples.filter(s=>bold.includes(s)), ...limitSampleBot(x.samples.filter(s=>!bold.includes(s)),f.sampleBot)]
         x.sampleSource = sourceOf
       }
+      sent=x 
       const context = scopeFacts(scope)
       const range = scope && scope === lookupScope && c.conversations.status(scope) && lookupRange
       
@@ -1585,7 +1723,9 @@ export async function maiRound(c) {
     
     const toOwner = !group || (aim && match?.line === aim)
     if (toOwner && said && !SILENT.test(said) && c.pastCheck) {
-      const hit = c.pastCheck(said, { now: c.now(), room: group ? c.lessonPlace : null, wake: !group && !dm, chat, evidence,
+      const pass={}
+      const hit = c.pastCheck(said, { now: c.now(), room: group ? c.lessonPlace : null, wake: !group && !dm, chat,
+        evidence:evidence.filter(h=>!h.claim || h.forReply?.(intended,requested,pass) && h.ranked),
         owner: group ? [...groupFixes.values()].map(x => groupReplyParts(x.line.text).words) : told, photo })
       if (hit) {
         rec.pastCheck = { ...hit, merged: true }
@@ -1598,7 +1738,7 @@ export async function maiRound(c) {
     
     
     
-    const copySrc = { habits: a.habits, samples: a.samples, own: ownLines(`${messages.filter((y) => y.role === 'user').map((y) => String(y.content ?? '')).join('\n')}\n${f.chat ?? ''}`) }
+    const copySrc = { habits: sent.habits, samples: sent.samples, own: ownLines(`${messages.filter((y) => y.role === 'user').map((y) => String(y.content ?? '')).join('\n')}\n${f.chat ?? ''}`) }
     copySrc.own.push(...recalled.own)
     copySrc.own = copySrc.own.filter(text => !pictureOnly(text))
     
@@ -1642,7 +1782,7 @@ export async function maiRound(c) {
     const his = group ? a.target : told.join('\n') 
     const notHis = (words) => words.filter((w) => !c.hisWord?.(w, his))
     const stocked = notHis(said && !SILENT.test(said) ? c.stock?.(said, { woke: Boolean(woke) }) ?? [] : [])
-    const shownHabits = a.habits 
+    const shownHabits = sent.habits 
     if (stocked.length) {
       logRewrite()
       
@@ -1676,7 +1816,7 @@ export async function maiRound(c) {
     
     const checkLate = (pastRewrite || echoed || stocked.length) && said && !SILENT.test(said)
     const lateExtra = checkLate && !retortUsed ? retortsFor(raw, said) : []
-    const lateSrc = { habits: shownHabits, samples: a.samples, own: [...copySrc.own, ...lateExtra] }
+    const lateSrc = { habits: shownHabits, samples: sent.samples, own: [...copySrc.own, ...lateExtra] }
     const late = checkLate ? c.copied?.(raw, lateSrc) ?? c.copied?.(said, lateSrc) ?? null : null
     if (late) {
       if (group && f.sampleBot) rec.writes.at(-1).copied = mixOf(late)
@@ -1764,6 +1904,9 @@ export async function maiRound(c) {
     if (validDoc(docScope)) loaded.set('read_doc', c.tools.get('read_doc'))
     const wanted = turnTools(topics, said, restTurn, songTurn, !group)
     if (requests.records.some(r => r.kind === 'voice')) wanted.add('voice_say')
+    
+    if (songNews || unsentSong()?.fresh) wanted.add('sing')
+    if (answered(lines)) { wanted.add('sing'); wanted.add('bili') }
     for (const name of [...base, ...extra, ...wanted]) {
       const t = c.tools.get(name)
       if (t && !loaded.has(name) && t.handy?.() !== false) loaded.set(name, t)
@@ -1794,7 +1937,10 @@ export async function maiRound(c) {
       searches.length = 0
       clearPrior()
       personSeen = null
-      if (reviews.active) { reviews.clear(); offered = -1 }
+      unsent = null 
+      reviews.clear()
+      corrections.length=0
+      for (const entry of checkedLookups.values()) { entry.pending=false; entry.guide='' }
       observeTool(null)
       lessons.board.length = 0 
       const { more, arrivals } = c.drainInbox?.() ?? { more: c.inbox.splice(0), arrivals: [] }
@@ -1804,7 +1950,7 @@ export async function maiRound(c) {
       for (const [i, t] of more.entries()) {
         emit(sid, 'user/message', { content: [{ type: 'text', text: t }], source: { kind: 'user', ...arrivals[i] } })
         if (group) {
-          audience = c.groupAudience?.(c.lessonPlace, audience?.namesake || t.includes('晚晚')) ?? audience
+          audience = c.groupAudience?.(c.lessonPlace, audience?.namesake || audience?.singleNamesake || t.includes('晚')) ?? audience
           const batch = batchLines(t).map(l => addressLine(l, audience))
           lines.push(...batch)
           shown.push(showAddresses(t, batch), ...[audienceFact(batch, audience, t)].filter(Boolean))
@@ -1912,7 +2058,7 @@ export async function maiRound(c) {
     if (offered !== loaded.size || webPaused !== pausedNow || imageOffered !== showImage) {
       imageOffered = showImage
       webPaused = pausedNow
-      const definitions = observe || reviews.active ? MAI_TOOLS.map(t => withExtras(t, observe, reviews)) : MAI_TOOLS
+      const definitions = observe ? MAI_TOOLS.map(t => withExtras(t, true, {active:false})) : MAI_TOOLS
       const search = definitions.find(t => t.name === 'tool_search')
       const core = definitions.filter(t => t !== search)
       const box = toolboxLine(catalog, loaded)
@@ -1983,6 +2129,12 @@ export async function maiRound(c) {
       if (!step) rec.think = rec.think.replace(callbacks, () => paired)
     }
     if (!step && priorFact && !prior) rec.think = rec.think.replace(priorFact, '')
+    const pass={}
+    if (statement && (!checkStatement(true,pass) || (!step && performance.now()>=precheckUntil))) {
+      checkStatement(false)
+      if (!step) rec.think=rec.think.replace(association,'')
+    }
+    available=prepareLookups(available,pass)
     progress('plan', true)
     const planMessages = stickerMessages(withPics(messages),sticker?.data,sticker?.compact)
     const res = await c.ask({ messages: planMessages, tools: available, ...(c.think ?? {}), ...(c.think?.thinking ? { max_tokens: c.maxTokens } : {}) }, {maiStage:step?'follow':'plan',fixedTools})
@@ -2231,12 +2383,22 @@ export async function maiRound(c) {
               args.person === prior.person && args.query === prior.query && !args.date) {
             evidence = prior.hits
             got = '本群原話（程式剛核對過）：\n' + evidence.map(h => h.line).join('\n')
-          } else got = String(await c.memory(args, (hits, status) => {
-            evidence = hits
-            const asker = group && status && personAsker(lines.slice(personStart), status)
-            if (asker) personSeen = { ...status, asker }
-          }, undefined, false, group && selfQuestion(lines.slice(personStart), args.person)) ?? '').trim()
-        } catch { evidence = []; personSeen = null }
+          } else {
+            const bind=group && lookupReceipts()
+            got = String(await c.memory(args, (hits, status, corrected) => {
+              evidence = hits
+              if (group) reconcileAnswers(hits,corrected)
+              const asker = group && status && personAsker(lines.slice(personStart), status)
+              if (asker) personSeen = { ...status, asker }
+            }, undefined, false, group && selfQuestion(lines.slice(personStart), args.person)) ?? '').trim()
+            if (bind && evidence.some(h=>h.claim)) {
+              for (const h of evidence) if (h.claim) bind(h)
+              got=liveLookup(got,evidence)
+              const kept=new Set(got.split('\n'))
+              evidence=evidence.filter(h=>kept.has(h.line))
+            }
+          }
+        } catch { got = ''; evidence = []; personSeen = null }
         if (c.retired?.()) return
         observeTool(got ? JSON.stringify([name, args, got]) : null, true)
         if (latestScope?.batch) {
@@ -2250,12 +2412,10 @@ export async function maiRound(c) {
             if (lookupRange) scopedFacts.set(lookupRange, lookupScope)
           } else if (lookupRange) got = lookupRange + '\n' + got
         }
-        const hadMarks = reviews.active
-        got = reviews.label(got, evidence, MAI.memChars)
         if (latestScope?.batch) searches.length = 0
         else if (evidence.length && evidence !== prior?.hits) searches.unshift(evidence)
-        if (reviews.active !== hadMarks || reviews.guide) offered = -1
-        out = !got ? '（記憶裡沒查到。）' : got.length > MAI.memChars ? `${got.slice(0, MAI.memChars)}…（後面還有，太長截掉了）` : got
+        const tail='…（後面還有，太長截掉了）'
+        out = !got ? '（記憶裡沒查到。）' : got.length > MAI.memChars ? got.slice(0,MAI.memChars-tail.length)+tail : got
         note(call, out)
       } else if (localSay) {
         
@@ -2289,6 +2449,7 @@ export async function maiRound(c) {
       } else { observeTool(null); out = `沒有 ${name} 這個工具；用 tool_search 找找看。`; note(call, out) }
       if (end && feelings.has(call) && !mood?.feel) mood = feelings.get(call)
       resultFor(out)
+      if (name==='query_memory') checkedLookups.set(results.get(call),{hits:evidence,pending:true,guide:''})
       if (roomPictures && name === 'group_log' && roomPictures(out).length) {
         groupLogs.add(results.get(call))
         loaded.set('see_image', c.tools.get('see_image'))

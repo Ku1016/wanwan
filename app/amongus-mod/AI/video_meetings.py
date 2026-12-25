@@ -28,6 +28,7 @@ import sys
 import cv2
 import numpy as np
 
+from safe_write import TIME_SLACK, evenly, fresh, moment, new_file, retrieve
 from video_scan import TPL_DIR, load_tpl, make_tpl, measure
 
 HZ = 5               # video_scan.py 的 .csv 每秒幾幀
@@ -180,24 +181,35 @@ def my_vote(best, pre, seen_skip, clear_after):
     return 'skip' if seen_skip and clear_after >= 2 else ''
 
 
-# 切樣板；回傳 None
+# 存一個 .npy 樣板；已經有就不做（既有的會議檔是照舊樣板算的）。回傳有沒有存
+def save_npy(name, data):
+    path = os.path.join(TPL_DIR, name + '.npy')
+    if os.path.exists(path):
+        print('樣板', name, '已經有了，沒有動（要重做請先把舊檔移到別的資料夾）')
+        return False
+    with new_file(path, binary=True) as f:
+        np.save(f, data)
+    return True
+
+
+# 切樣板（已經有的不重切、不覆蓋）；回傳 None
 def make():
     cap = cv2.VideoCapture(r'D:\wanwan\amongus\videos\DJHLl8N_--M.webm')
     for name, t, cx, cy, hw, hh in TEMPLATES:
         cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
         _, img = cap.read()
-        make_tpl(img, name, cx, cy, hw, hh, False)
-        print('樣板', name)
+        if make_tpl(img, name, cx, cy, hw, hh, False):
+            print('樣板', name)
     t, y0, y1, x0, x1 = ME_GREEN
     cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
     _, img = cap.read()
-    np.save(os.path.join(TPL_DIR, 'me_voted.npy'), green(img)[y0:y1, x0:x1])
-    print('樣板 me_voted（綠色程度）')
+    if save_npy('me_voted', green(img)[y0:y1, x0:x1]):
+        print('樣板 me_voted（綠色程度）')
     name, vid, t, cx, cy, hw, hh = EJ_OUT
     other = cv2.VideoCapture(os.path.join(r'D:\wanwan\amongus\videos', vid + '.webm'))
     other.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
-    make_tpl(other.read()[1], name, cx, cy, hw, hh, False)
-    print('樣板', name)
+    if make_tpl(other.read()[1], name, cx, cy, hw, hh, False):
+        print('樣板', name)
     for name, kind, vid, t, slot in PLATE_CUTS:  # 擴音器比灰階（圖示不透明、顏色固定）、叉叉比紅色程度，倒讚和名字比邊緣（顏色會變）
         src = cv2.VideoCapture(os.path.join(r'D:\wanwan\amongus\videos', vid + '.webm'))
         src.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
@@ -206,8 +218,8 @@ def make():
         feature = {'mega': gray, 'dead': redness(img)}.get(kind)
         (x0, y0, x1, y1), _ = PLATE_BOXES[kind]
         x, y = PLATE_X[slot % 3], PLATE_Y[slot // 3]
-        np.save(os.path.join(TPL_DIR, name + '.npy'), (edges(gray) if feature is None else feature)[y + y0:y + y1, x + x0:x + x1])
-        print('樣板', name)
+        if save_npy(name, (edges(gray) if feature is None else feature)[y + y0:y + y1, x + x0:x + x1]):
+            print('樣板', name)
 
 
 # 一部影片 .csv 裡的會議：報告鍵不見 MIN_MEETING 秒以上、開頭 10 秒內有開場（報屍體或緊急按鈕）；
@@ -216,6 +228,7 @@ def meetings(path):
     with open(path, encoding='utf-8') as f:
         rows = list(csv.DictReader(f))
     t = np.array([float(r['t']) for r in rows])
+    evenly(path, t, HZ)
     gone = np.array([float(r['rep_n']) <= 0.5 for r in rows])
     body, button = (np.array([float(r[k]) for r in rows]) for k in ('body_n', 'emerg_n'))
     out, i = [], 0
@@ -243,13 +256,24 @@ def outcome(score):
     return 'ejected' if score['ej_out'] >= SURE else ''
 
 
+# 一場會議的畫面沒讀完就停（不存半份結果）：frames 是看了幾幀、skip 是從開場到讀完為止相鄰兩幀最久隔了幾秒、last 是最後讀到第幾秒、ok 是最後一次還讀不讀得到。
+# 一幀都沒看到、中間（含開頭、結尾）一次跳過超過 TIME_SLACK 秒，或影片讀不下去的地方離這場結束還超過 TIME_SLACK 秒，就是沒讀完
+# （只讀得出每幾秒一張的關鍵幀也算。既有的 849 場都在影片最後一幀之前結束）
+def unread(video, start, end, frames, skip, last, ok):
+    if frames and skip <= TIME_SLACK and (ok or last >= end - TIME_SLACK):
+        return False
+    raise SystemExit(f'{video} 的會議（{start:.0f}～{end:.0f} 秒）沒讀完：看了 {frames} 幀、讀到 {last:.0f} 秒、中間最久跳過 {skip:.1f} 秒。影片打不開、壞了，或讀到一半停了。'
+                     '沒有存檔；確定影片沒問題再重跑。')
+
+
 # 找一部影片每場會議的結果，存 <影片>.meetings.csv；回傳 [(開始, 結束, 結果)]
 def scan(video):
+    base = os.path.splitext(video)[0]
+    out = fresh(base + '.meetings.csv')  # 已經讀過的不覆蓋：聊天、看到誰和數值訓練都接在它後面
     cv2.setNumThreads(1)
     tpls = {n: load_tpl(n) for n in NAMES + ['vote_ends', 'who_is', 'vote_res', 'skip_vote']}
     me_tpl = np.load(os.path.join(TPL_DIR, 'me_voted.npy'))
     plate_tpls = load_plate_tpls()
-    base = os.path.splitext(video)[0]
     cap = cv2.VideoCapture(video)
     rows = []
     for start, end, kind in meetings(base + '.csv'):
@@ -259,16 +283,18 @@ def scan(video):
         mega, mine = np.zeros(15), np.zeros(15)  # 各名牌擴音器、他名字的最高分
         dead, spread = np.zeros(15), np.zeros(15)  # 各格紅叉叉的最高分、名牌那塊亮度標準差的最大值
         cap.set(cv2.CAP_PROP_POS_MSEC, start * 1000)
-        nxt = start
+        nxt, frames, skip, last, t = start, 0, 0.0, start, None
         while True:
             ok = cap.grab()
-            t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
+            t = moment(cap, video, t) if ok else last
+            skip = max(skip, t - last)
             if not ok or t > end + 1:
                 break
+            last = t
             if t < nxt:
                 continue
-            nxt = t + STEP
-            _, img = cap.retrieve()
+            nxt, frames = t + STEP, frames + 1
+            img = retrieve(cap, video)
             gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255
             for n in NAMES:
                 score[n] = max(score[n], measure(gray, tpls[n], None, BAND)[0])
@@ -300,12 +326,13 @@ def scan(video):
             elif shown['vote_res'] and plain is not None and lit(img) >= 0.95 * lit(plain):  # 結算最後淡出變暗的幀不數（整片都跟投票畫面不一樣）
                 b = ballots(img, plain)
                 count = b if count is None else np.maximum(count, b)
+        unread(video, start, end, frames, skip, last, ok)
         rows.append([round(start, 1), round(end, 1), outcome(score), *(round(score[n], 2) for n in NAMES), vote, me,
                      my_vote(best, pre, seen_skip, clear_after), gone or '', '' if count is None else ' '.join(map(str, count)),
                      round(float(best.max()), 2), round(float((best - pre)[best.argmax()]), 2),
                      kind, int(mega.argmax()) if mega.max() >= MEGA_SURE else '', int(mine.argmax()) if mine.max() >= NAME_SURE else '',
                      alive_count(dead, spread) if spread.max() > 0 else ''])
-    with open(base + '.meetings.csv', 'w', newline='', encoding='utf-8') as f:
+    with new_file(out, newline='') as f:
         w = csv.writer(f)
         w.writerow(['start', 'end', 'outcome', *NAMES, 'vote_start', 'me_voted', 'my_vote', 'voted_at', 'ballots', 'thumb', 'thumb_rise',
                     'kind', 'caller', 'my_slot', 'alive'])

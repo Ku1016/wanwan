@@ -12,10 +12,10 @@ import { embedTexts, noteDown, noteUp } from './related.js'
 import { clockStamp, dayKey, HOME_DIR, readJson, TALK_FILE, writeJson } from './home.js'
 import { XIAXI_ROOT } from './social.js'
 import { setting } from './settings.js'
-import { BRIDGE_DIR, noPicPaths } from './paths.js'
+import { bracketEnds, BRIDGE_DIR, noPicPaths, quoteText } from './paths.js'
 import { PRIVATE_DIARY } from './diary.js'
 import { WIKI, readWiki, publicWiki } from './wiki.js'
-import { toTw } from './tw.js'
+import { cnChar, toTw } from './tw.js'
 
 export const SCORE = { start: 50, used: 10, max: 100, perDay: 2, line: 20, archive: 5 }
 export const LOCK_MAX = 3 
@@ -504,6 +504,11 @@ export function hitExcerpt(text, terms, max) {
     const i = tw.indexOf(w)
     if (i >= 0) { at = i; best = weight }
   }
+  return excerptAt(s, at, max)
+}
+
+function excerptAt(s, at, max) {
+  if (s.length <= max) return s
   if (at < max / 2) return s.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '') + '…'
   const start = Math.min(at - Math.floor(max / 2), s.length - max + 1)
   const end = start + max - (start + max - 1 >= s.length ? 1 : 2)
@@ -511,11 +516,154 @@ export function hitExcerpt(text, terms, max) {
 }
 
 
-export async function sift(query, cands, { rank = askReranker, limit = 8, min = SIFT.min, windowed = false, own = [], select = (rows, n) => rows.slice(0, n) } = {}) {
+
+
+
+const mediaCount = '\\d+ (?:張圖|個(?:文件|影片|語音或音檔))'
+const mediaHead = '（他?傳了 ' + mediaCount + '(?:、 ' + mediaCount + ')*(?:，(?:用 (?:read_doc|see_image) |audio_text )[^：\\n]{1,180})?：'
+
+const mediaCut = /…(?=」(?:，(?:那則有|帶) \d+ 個圖或檔)?）|）?(?:[\r\n\v\u2028\u2029]|$))/u
+const mediaTag = new RegExp('\\[(?:表情包|表情|貼圖|檔案|圖片|語音|影片|檔名|聊天記錄|收藏\\d+號表情包)(?:\\]|' + mediaCut.source + ')', 'u')
+
+function mediaFrames(text) {
+  const frames = []
+  const quote = /（(?:回覆 [^\r\n]{0,128}?那則|轉發了(?: [^\r\n]{0,128}? 的)?一則)「([^\r\n]*)」(?:，(?:那則有|帶) \d+ 個圖或檔)?）/dgu
+  for (const m of text.matchAll(quote)) frames.push(m.indices[1])
+  const heading = /（轉發了一段聊天記錄，共 (\d+) 則(?:，下面是前 (\d+) 則)?：\r?\n/gu
+  for (const m of text.matchAll(heading)) {
+    let start = m.index + m[0].length
+    const count = Number(m[2] ?? m[1])
+    for (let n = 0; n < count && start < text.length; n++) {
+      const lf = text.indexOf('\n', start)
+      let end = lf < 0 ? text.length : lf
+      if (text[end - 1] === '\r') end--
+      if (n === count - 1 && text[end - 1] === '）') end--
+      frames.push([start, end])
+      if (lf < 0) break
+      start = lf + 1
+    }
+  }
+  return frames
+}
+
+function labelCut(text, from) {
+  const line = text.slice(from).split(/[\r\n]/u, 1)[0]
+  const cut = /…(?=」(?:，(?:那則有|帶) \d+ 個圖或檔)?）|）?$|[\v\u2028\u2029][^：]{0,40}：|）(?:\s|\[))/u.exec(line)
+  return cut && from + cut.index + 1
+}
+
+function legacyLabelEnd(text, start, end, limit) {
+  const tag = text.slice(start, end)
+  if (tag.indexOf('[', 1) !== -1) return end
+  const numbered = /^\[表情包[:：]\d+\]$/u.test(tag)
+  if (!numbered && !/^\[(?:檔案|档案|文件)[:：]/u.test(tag)) return end
+  for (let i = end; i < limit; i++) {
+    const c = text[i]
+    if (c === '[' || c === '」' || (!numbered && /[\r\n\v\u2028\u2029]/u.test(c))) break
+    if (c === ']') return i + 1
+  }
+  return end
+}
+
+function* mediaLabels(text, filesOnly = false) {
+  const labels = filesOnly ? /\[(?:檔案|档案|文件)[:：]/gu : /\[(?:表情包|表情|貼圖|檔案|档案|文件)[:：]/gu
+  if (!labels.test(text)) return
+  labels.lastIndex = 0
+  const ends = bracketEnds(text), frames = mediaFrames(text)
+  let match
+  while ((match = labels.exec(text))) {
+    const start = match.index
+    const frame = frames.find(([a, b]) => a <= start && start < b)
+    const limit = frame ? frame[1] : text.length
+    let end = ends.get(start)
+    if (end && end <= limit) {
+      end = legacyLabelEnd(text, start, end, limit)
+    } else {
+      end = frame ? (text[limit - 1] === '…' ? limit : 0) : labelCut(text, labels.lastIndex)
+      if (!end) {
+        
+        const close = text.indexOf(']', labels.lastIndex)
+        if (close < 0 || close >= limit) continue
+        const next = text.slice(labels.lastIndex, close)
+        if (/\[(?:表情包|表情|貼圖|檔案|档案|文件|語音|圖片|影片)(?:[:：]|$)/u.test(next)) continue
+        end = close + 1
+      }
+    }
+    yield [start, end]
+    labels.lastIndex = end
+  }
+}
+
+export function hideFileLabels(text) {
+  if (typeof text !== 'string') return text
+  let result = '', from = 0
+  for (const [start, end] of mediaLabels(text, true)) {
+    result += text.slice(from, start) + (text.endsWith('：太大，沒收]', end) ? '（私訊附件過大，沒收）' : '（私訊附件）')
+    from = end
+  }
+  return result + text.slice(from)
+}
+
+const discordEmoji = /(?=(:\w+(?::|…(?=」(?:，(?:那則有|帶) \d+ 個圖或檔)?）))))/gu
+const NOTE = new RegExp(mediaTag.source + '|\\[語音：'
+  + '|（(?:平靜|開心|溫柔|撒嬌|低落|疲倦|生氣|難過|整理|不是原話|在頻道裡|離開語音頻道|語音頻道(?:，大家剛才說的)?|這句我說錯了|回覆 你說錯的那句|私訊附件(?:過大，沒收)?|聲音[甲乙丙丁戊己庚辛]'
+  + '|音同：[^（）\\n]{1,12}|他傳了 ?\\d+ ?[張個][^（）\\n]{0,300}|他傳的檔有 ?\\d+ ?個沒交到你手上|你還沒出聲他就接著說了[^（）\\n]{0,80})）'
+  + '|（(?:回覆 ?[^\\n\\v]{0,128}?那則|轉發了(?: [^\\n\\v]{0,128}? 的)?一則)(?:「|(?:，(?:那則有|帶) \\d+ 個圖或檔)?）)|」，(?:那則有|帶) \\d+ 個圖或檔）'
+  + '|' + mediaHead + '|（(?:他回覆的那則的圖|你們這一串在講的圖)：|（他?傳了圖或檔）'
+  + '|（引用來源無法核對）|（引用或轉發的內容沒收成）|（轉發了一段聊天記錄，共 \\d+ 則(?:，下面是前 \\d+ 則)?：'
+  + '|（你剛講到「|」就被打斷，「|」沒講出來）|（語音頻道・| 說的，不是星夢）', 'gu')
+
+export function noteSpans(text) {
+  const raw = String(text ?? '')
+  const spans = [...raw.matchAll(NOTE)].map(m => [m.index, m.index + m[0].length])
+  for (const span of mediaLabels(raw)) spans.push(span)
+  for (const m of raw.matchAll(discordEmoji)) spans.push([m.index, m.index + m[1].length])
+  return spans
+}
+
+function* mentionsInTurn(turn, find) {
+  const spans = noteSpans(turn)
+  let start = 0
+  for (const line of turn.split(/[\n\v]/u)) {
+    const end = start + line.length
+    const skip = line === turn ? spans : spans.filter(([a, b]) => a < end && start < b).map(([a, b]) => [a - start, b - start])
+    for (const [a, b] of find(line, skip)) yield [start + a, start + b]
+    start = end + 1
+  }
+}
+
+function mentionTurn(raw) {
+  return String(raw ?? '').split(/\r\n?|\n/u).map(quoteText).filter(Boolean).join('\n')
+}
+
+
+export function mention(says, find, max, terms = []) {
+  const turns = says.map(mentionTurn).filter(Boolean)
+  const text = turns.join(' ').replace(/[\n\v]/gu, ' ')
+  let offset = 0, best = -1, result = ''
+  for (const turn of turns) {
+    for (const [from, to] of mentionsInTurn(turn, find)) {
+      if (text.length <= max) return text
+      if (to - from > max - 2) continue
+      const part = excerptAt(text, offset + Math.floor((from + to) / 2), max)
+      if (!part.includes(turn.slice(from, to))) continue
+      const tw = toTw(part).toLowerCase()
+      const score = terms.reduce((n, term) => n + (tw.includes(term.w) ? term.s : 0), 0)
+      if (score > best) { best = score; result = part }
+    }
+    offset += turn.length + 1
+  }
+  return result
+}
+
+
+export async function sift(query, cands, { rank = askReranker, limit = 8, min = SIFT.min, windowed = false, own = [], reserved = [], select = (rows, n) => rows.slice(0, n) } = {}) {
   
   const near = cands.filter((c) => c.lex === 0).slice(0, Math.min(limit, SIFT.pool / 2))
   const literal = cands.filter((c) => c.lex > 0).sort((a, b) => b.lex - a.lex || b.at - a.at).slice(0, SIFT.pool - near.length - own.length)
-  const top = [...literal, ...near, ...own]
+  
+  const pool = reserved.length ? [...reserved, ...literal.filter(c=>!reserved.includes(c))].slice(0,literal.length) : literal
+  const top = [...pool, ...near, ...own]
   if (!top.length) return { rows: [], judged: false, passed: 0, looked: 0 }
   const q = cleanQuery(query), terms = queryTerms(query)
   let timer
@@ -937,6 +1085,8 @@ export function talkFlat(value) {
 }
 
 
+const groupCardKey = (place, at) => JSON.stringify([place, at])
+
 
 
 
@@ -945,8 +1095,9 @@ export function talkFlat(value) {
 
 
 function groupTalk(file) {
+  const blocked = new Set(), exact = new Map()
   let rows = []
-  try { rows = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l) } catch { return null } }).filter(Boolean) } catch { return [] }
+  try { rows = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l) } catch { return null } }).filter(Boolean) } catch { return { found: [], blocked, exact } }
   const by = new Map()
   for (const r of rows) { const k = r.place ?? ''; if (!by.has(k)) by.set(k, []); by.get(k).push(r) }
   const found = [] 
@@ -963,6 +1114,8 @@ function groupTalk(file) {
       if ((r.part && !r.replyNo) || (p >= 0 && list[p].mine && !no)) { cur.get(room)?.mine.push(talkFlat(r.text)); continue } 
       let q = no ? byNo.get(no) : null
       if (q && (!here(q, r) || (!r.replyNo && r.re?.who && q.speaker !== r.re.who))) q = null 
+      
+      const verified = q && room && q.room === room && !r.inferred && Number.isFinite(Date.parse(q.at)) && Date.parse(q.at) < Date.parse(r.at)
       if (!q) {
         let j = p
         while (j >= 0 && (String(list[j].speaker).startsWith('（') || !here(list[j], r))) j -= 1
@@ -971,42 +1124,75 @@ function groupTalk(file) {
         if (!near) { cur.delete(room); continue } 
         q = list[j]
       }
+      
+      if (q.bot) { blocked.add(groupCardKey(place, Date.parse(r.at))); cur.delete(room); continue }
       const said = talkFlat(q.text).slice(0, GROUP_DOC.chars)
       if (!said) { cur.delete(room); continue }
       const seg = { at: Date.parse(r.at), place, who: String(q.speaker ?? ''), heard: said, mine: [talkFlat(r.text)] }
+      if (verified) exact.set(groupCardKey(place, seg.at), { place, at: Date.parse(q.at), room, who: seg.who, heard: said, text: String(q.text).trim() })
       cur.set(room, seg)
       found.push(seg)
     }
   }
-  return found.map(({ mine, ...r }) => ({ ...r, reply: mine.join(' ') })).filter((r) => r.reply.trim())
+  return { blocked, exact, found: found.map(({ mine, ...r }) => ({ ...r, reply: mine.join(' ') })).filter((r) => r.reply.trim()) }
+}
+
+function humanTalk(db, rows, blocked, exact, hasBot) {
+  if (!rows.length) return rows
+  if (hasBot) {
+    let first = Infinity, last = -Infinity
+    for (const r of rows) { first = Math.min(first, r.at); last = Math.max(last, r.at) }
+    
+    
+    const bots = db.prepare("SELECT t.place,t.at,t.who,t.heard,q.text,q.at AS botAt,q.room AS botRoom,a.room AS replyRoom FROM chat q CROSS JOIN talk t ON t.channel='group' AND t.place=q.place AND t.who=q.speaker AND t.at>q.at AND t.at<=q.at+? " +
+      "LEFT JOIN chat a ON a.place=t.place AND a.at=t.at AND a.mine=1 WHERE q.bot=1 AND q.mine=0 AND q.at BETWEEN ? AND ? AND (a.room IS NULL OR a.room='' OR q.room='' OR a.room=q.room)")
+    for (const r of bots.iterate(GROUP_DOC.gapMs, first - GROUP_DOC.gapMs, last)) {
+      const key = groupCardKey(r.place, r.at), target = exact.get(key)
+      
+      if (target && target.who === r.who && target.heard === r.heard && (!r.replyRoom || target.room === r.replyRoom) &&
+          (target.at !== r.botAt || (r.botRoom && target.room !== r.botRoom))) continue
+      const old = r.text.replace(/（傳了[^）]*）/g, '').replace(/\s+/g, ' ').trim()
+      if ([talkFlat(r.text), old].some(s => s.slice(0, GROUP_DOC.chars) === r.heard)) blocked.add(key)
+    }
+  }
+  return blocked.size ? rows.filter(r => !blocked.has(groupCardKey(r.place, r.at))) : rows
 }
 
 
 
-const keepTalk = (dbFile, found, fn, { now = Date.now(), moodFile = '' } = {}) => withTalkDb(dbFile, (db) => {
+const keepTalk = (dbFile, { found, blocked, exact }, fn, { now = Date.now(), moodFile = '' } = {}) => withTalkDb(dbFile, (db) => {
+  const hasBot = db.prepare('PRAGMA table_info(chat)').all().some(c => c.name === 'bot')
+  
+  if (hasBot && exact.size) {
+    const bot = db.prepare("SELECT 1 FROM chat WHERE place=? AND at=? AND speaker=? AND (room=? OR room='') AND text=? AND bot=1 AND mine=0")
+    for (const [key, q] of exact) if (bot.get(q.place, q.at, q.who.trim(), q.room, q.text)) blocked.add(key)
+  }
   const switches = found.length ? moodSwitches(moodFile) : []
   const put = db.prepare("INSERT INTO talk (at, channel, place, who, heard, reply, score, score_at, slow) VALUES (?, 'group', ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(channel, place, at) DO UPDATE SET who = excluded.who, heard = excluded.heard, reply = excluded.reply WHERE length(excluded.reply) > length(talk.reply)")
   db.exec('BEGIN')
-  for (const r of found) put.run(r.at, r.place, r.who, r.heard, r.reply, startScore(r.at, now), now, nearSwitch(r.at, switches))
+  for (const r of found) {
+    if (blocked.has(groupCardKey(r.place, r.at))) continue
+    put.run(r.at, r.place, r.who, r.heard, r.reply, startScore(r.at, now), now, nearSwitch(r.at, switches))
+  }
   db.exec('COMMIT')
-  return fn(db)
+  return humanTalk(db, fn(db), blocked, exact, hasBot)
 })
 
 export function groupDocs(file, now = Date.now(), { dbFile = file ? talkDbFile(file) : '', moodFile = '' } = {}) {
   if (!file) return []
-  const found = groupTalk(file)
+  const group = groupTalk(file)
   
-  const kept = keepTalk(dbFile, found, (db) => db.prepare(`SELECT at, place, who, heard, reply FROM talk WHERE channel = 'group' AND at < ? AND ${TALK_ALIVE} ORDER BY id`).all(now - AUTO.recentMs, now), { now, moodFile })
+  const kept = keepTalk(dbFile, group, (db) => db.prepare(`SELECT at, place, who, heard, reply FROM talk WHERE channel = 'group' AND at < ? AND ${TALK_ALIVE} ORDER BY id`).all(now - AUTO.recentMs, now), { now, moodFile })
   
-  return (kept ?? found.filter((r) => now - r.at > AUTO.recentMs)).map((r) => ({ src: `群裡 ${clockStamp(new Date(r.at)).slice(0, 16)}${r.place ? `（${r.place}）` : ''}`, text: `${r.who}：${r.heard}\n我：${r.reply}`, at: r.at, ...(/[：（]/.test(r.who ?? '') && { speaker: r.who }) }))
+  return (kept ?? group.found.filter((r) => now - r.at > AUTO.recentMs)).map((r) => ({ src: `群裡 ${clockStamp(new Date(r.at)).slice(0, 16)}${r.place ? `（${r.place}）` : ''}`, text: `${r.who}：${r.heard}\n我：${r.reply}`, at: r.at, ...(/[：（]/.test(r.who ?? '') && { speaker: r.who }) }))
 }
 
 
 export function talkWith(file, who, { since = 0, before = Number.MAX_SAFE_INTEGER, n = 3, dbFile = file ? talkDbFile(file) : '' } = {}) {
   if (!file) return []
-  const found = groupTalk(file)
-  const kept = keepTalk(dbFile, found, (db) => db.prepare("SELECT at, place, heard, reply FROM talk WHERE channel = 'group' AND who = ? AND at > ? AND at < ? ORDER BY at DESC LIMIT ?").all(who, since, before, n))
-  return (kept ?? found.filter((r) => r.who === who && r.at > since && r.at < before).sort((x, y) => y.at - x.at).slice(0, n)).map((r) => ({ at: r.at, place: r.place, heard: r.heard, reply: r.reply })).reverse()
+  const group = groupTalk(file)
+  const kept = keepTalk(dbFile, group, (db) => db.prepare("SELECT at, place, heard, reply FROM talk WHERE channel = 'group' AND who = ? AND at > ? AND at < ? ORDER BY at DESC").all(who, since, before))
+  return (kept ?? group.found.filter((r) => r.who === who && r.at > since && r.at < before).sort((x, y) => y.at - x.at)).slice(0, n).map((r) => ({ at: r.at, place: r.place, heard: r.heard, reply: r.reply })).reverse()
 }
 
 
@@ -1074,9 +1260,9 @@ export const EPISODE_LIST = { min: 3, max: 6, chars: 40 }
 
 
 export function episodesSince(logFile, talkRows, { since = 0, before = Date.now(), dbFile = logFile ? talkDbFile(logFile) : '' } = {}) {
-  const found = logFile ? groupTalk(logFile) : []
+  const group = groupTalk(logFile)
   const inRange = (r) => r.at > since && r.at < before
-  const grp = keepTalk(dbFile, found, (db) => db.prepare("SELECT at, place, who, heard FROM talk WHERE channel = 'group' AND at > ? AND at < ? ORDER BY at").all(since, before)) ?? found.filter(inRange)
+  const grp = keepTalk(dbFile, group, (db) => db.prepare("SELECT at, place, who, heard FROM talk WHERE channel = 'group' AND at > ? AND at < ? ORDER BY at").all(since, before)) ?? group.found.filter(inRange)
   const dm = (talkRows ?? []).filter((r) => r?.kind === 'say' && String(r.me ?? '').trim() && !String(r.me).startsWith('（語音頻道') && (r.her ?? []).length)
     .map((r) => ({ at: Date.parse(r.at), place: '私訊', who: '星夢', heard: String(r.me).replace(/\s+/g, ' ').trim() })).filter(inRange)
   const by = new Map()
@@ -1201,7 +1387,51 @@ export function cardMask(text) {
 
 
 
-const CARD_FIX = /你自己[說说講讲]|我[說说]我|我是[說说]|那是你|是你(?:自己)?[說说講讲要]的|不是我[說说講讲要]|你[記记搞說说講讲弄][錯错]|[記记搞弄][錯错]了|[會会][錯错]意|我[問问]的是/
+
+export const compactName = text => text.replace(/[ \t\u00a0\u3000]+/gu,'')
+
+
+export const answerQuotes = text => [text,quoteText(text)].map(s=>'（回覆 你那則「'+s+'」）')
+
+
+export function namedByMe(text) {
+  if (!text || text.length>200) return ''
+  const words=toTw(text).toLowerCase().replace(/[\t\u00a0\u3000]/gu,' ')
+  if (/[？?「」『』“”"'《》@＠<>［【\[\]\x60/\\]|（(?:回覆|轉發|傳了)/u.test(words) ||
+      /如果|假如|假設|要是|可能|或許|好像|應該|難道|據說|聽說|轉述|表示|[說講問猜想認]過?[：:]|[說講問稱]過?[，, ]|不是我|並非我|我沒|[嗎呢吧]/u.test(words)) return ''
+  const clause=words.trim().replace(/^(?:你只(?:有)?(?:提到|發了(?:一)?個)[\p{Script=Han}a-z0-9]+|抱歉|更正|我說錯了|其實)[ \t，,。]+/u,'')
+    .replace(/[。！!]+$/u,'').replace(/[ \t，,。]+(?:抱歉|對不起)$/u,'').replace(/[ \t]+/g,'')
+  const before=/^(?:其實|原來|更正|抱歉)?([\p{Script=Han}a-z0-9]{3,16}?)(?:這個?(?:名字|稱呼|詞))?(?:其實|還真|才|就)?是我(?:自己|當時|臨時|隨口|隨便|剛剛|給)*(?:現編|瞎編|編出來|編|取名?|起|想出來|想|取出來|湊出來|拼出來|創作|創造|命名|造)的(?:啦|啊|喔|呀|了|抱歉|對不起)?$/u.exec(clause)
+  const after=/^(?:(?:還真|其實|原來|確實|就)?是)?我(?:當時|自己|臨時|隨口|剛剛|給)*(?:湊成|拼成|取名叫?|命名為|編出|編了|想出|創造)(?:了)?([\p{Script=Han}a-z0-9]{3,16}?)(?:的|啦|啊|喔)?$/u.exec(clause)
+  return before?.[1] ?? after?.[1]
+}
+
+
+export function attributionTerm(text) {
+  return compactName(toTw(text).toLowerCase()).match(/^([\p{Script=Han}a-z0-9]{3,16}?)(?:真)?(?:不是我|是[你他她])(?:自己|臨時|隨口)?(?:取|起|現編|編|想出來|湊出來)的[。！!]?$/u)?.[1]
+}
+
+
+const errors = ['你[記记搞說说講讲弄][錯错]','[記记搞弄][錯错]了','[會会][錯错]意']
+export const disputeCues = errors.flatMap(s=>s.endsWith('了') ? [s] : [s,s+'了'])
+const disputeCue = new RegExp('^(?:'+disputeCues.join('|')+')$','u')
+export const CARD_FIX_PARTS = ['你自己[說说講讲]','我[說说]我','我是[說说]','那是你','是你[說说講讲要]的','是你自己[說说講讲要]的',
+  '不是我[說说講讲要]',...errors,'我[問问]的是']
+const CARD_FIX = new RegExp(CARD_FIX_PARTS.join('|'))
+
+export function disputeDetails(term) {
+  const name=[...term].map(ch=>{
+    const cn=cnChar(ch)
+    return cn && cn!==ch && /^\p{Script=Han}$/u.test(cn) ? '['+ch+cn+']' : ch
+  }).join('')
+  return ['是','不是'].flatMap(verb=>['[取起編编想造]','[取命]名','[想編编湊凑拼取]出[來来]'].map(end=>name+verb+'?*'+end+'的'))
+}
+
+function disputesName(term, said) {
+  const parts=compactName(said.toLowerCase()).replace(/^[@＠]你/u,'').replace(/[。！!]+$/u,'').split(/[,，:：]/u)
+  if (parts.length>2 || !disputeCue.test(parts[0])) return false
+  return parts.length===1 || disputeDetails(term).some(p=>new RegExp('^'+p.replace('?*','[\\p{Script=Han}a-z0-9]+')+'$','u').test(parts[1]))
+}
 
 function cardTurns(s) {
   const first = /^\s*([^：\s]{1,40})：/.exec(s)?.[1]
@@ -1212,17 +1442,31 @@ function cardTurns(s) {
   return marks.map((k, i) => ({ who: k.who, from: k.from, to: i + 1 < marks.length ? marks[i + 1].head : s.length }))
 }
 
-export function cardFixes(text) {
+export function cardFixes(text, { deferNamedQuotes=false }={}) {
   const s = String(text ?? ''), turns = cardTurns(s), out = []
   for (let i = 1; i < turns.length; i += 1) {
     if (turns[i].who === '我') continue
     const t = s.slice(turns[i].from, turns[i].to)
     const quoted = /^\s*（回覆\s*你那則「([\s\S]*?)」[^）]*）/.exec(t)?.[1]?.replace(/…$/, '')
     const said = t.replace(/^\s*（回覆[\s\S]*?那則(?:「[\s\S]*?」)?[^）]*）\s*/, '').replace(/@你\s*/g, '').trim()
-    if (!said || !CARD_FIX.test(said)) continue
-    let mine = -1
-    for (let j = i - 1; j >= 0 && mine < 0; j -= 1) if (turns[j].who === '我' && (quoted ? s.slice(turns[j].from, turns[j].to).includes(quoted) : j === i - 1)) mine = j
-    if (mine >= 0) out.push({ mine, by: i })
+    if (!said || !CARD_FIX.test(compactName(said))) continue
+    for (let j=i-1; j>=0; j--) {
+      if (turns[j].who!=='我' || !quoted && j!==i-1) continue
+      const answer=s.slice(turns[j].from,turns[j].to).trim()
+      const term=namedByMe(answer) || attributionTerm(answer)
+      if (term) {
+        const body=t.trim(), ref=answerQuotes(answer).find(prefix=>body.startsWith(prefix))
+        if (body.startsWith('（回覆') && !ref) continue
+        
+        if (ref && deferNamedQuotes) break
+        if (!disputesName(term,ref?body.slice(ref.length).trim():body)) break
+      } else {
+        if (quoted && !answer.includes(quoted)) continue
+        if (!CARD_FIX.test(said)) break
+      }
+      out.push({ mine:j, by:i })
+      break
+    }
   }
   return out
 }
@@ -1239,6 +1483,29 @@ export function cardRedact(text) {
   }
   let out = s
   for (const e of edits.sort((a, b) => b.from - a.from)) out = out.slice(0, e.from) + e.with + (/\s$/.test(out.slice(e.from, e.to)) && e.with.startsWith('（這句') ? ' ' : '') + out.slice(e.to)
+  return out
+}
+
+export function dropWrong(rows) {
+  const out = [...rows]
+  rows.forEach((r, i) => {
+    if (r.kind !== 'say') return
+    const fix = /^\s*(?:（回覆\s*你那則「([^」]+)」）\s*)?你[記记][錯错]了(?:$|[，,。！!\s])/u.exec(r.me)
+    if (!fix) return
+    const hits = []
+    for (let j = i - 1; j >= 0 && i - j <= FOLLOW.n; j--) {
+      const gap = Date.parse(rows[j+1].at) - Date.parse(rows[j].at)
+      if (!(gap >= 0 && gap <= FOLLOW.ms)) break
+      const replies = rows[j].her ?? []
+      if (!replies.length) continue
+      replies.forEach((text, k) => { if (!fix[1] || text === fix[1]) hits.push([j, k]) })
+      if (!fix[1]) break
+    }
+    if (hits.length !== 1) return
+    const [j, k] = hits[0], her = [...out[j].her]
+    her[k] = '（這句我說錯了）'
+    out[j] = { ...out[j], her }
+  })
   return out
 }
 
@@ -1512,6 +1779,7 @@ export function createAutoRecall({ home = HOME_DIR, talkFile = TALK_FILE, now = 
       if (lookup?.only === 'group' && /^(對話|前幾天的事) /.test(d.src)) return false
       if (lookup?.place && d.src.startsWith('群裡 ') && !(lookup.aliases ?? [lookup.place]).includes(placeOf(d).slice(1, -1))) return false
       if (lookup?.speaker && d.src.startsWith('群裡 ') && !toTw(talkSpeaker(d)).toLowerCase().includes(lookup.speaker)) return false
+      if (lookup?.about && /^(對話|前幾天的事) /.test(d.src) && !lookup.about(d.text)) return false 
       return true
     }).map((d) => withVector(d, v, restricted)).filter((d) => d.vec)
     if (all.length < (lookup ? 1 : 2)) return []
@@ -1528,7 +1796,8 @@ export function createAutoRecall({ home = HOME_DIR, talkFile = TALK_FILE, now = 
       if (window === '全部' && cands.length === recent.length) break 
       if (!cands.length) continue
       scope = cands
-      pool = cands.map((d) => [cos(qv, d.vec), d]).sort((a, b) => b[0] - a[0]).slice(0, size).map(([, d]) => d)
+      const near = cands.map((d) => [cos(qv, d.vec), d]).sort((a, b) => b[0] - a[0]).map(([, d]) => d)
+      pool = near.slice(0, size)
       if (lookup && terms?.length) {
         
         lookup.near = pool.filter(isTalkCard).map((d) => {
@@ -1537,6 +1806,12 @@ export function createAutoRecall({ home = HOME_DIR, talkFile = TALK_FILE, now = 
           const [heard] = d.text.split('\n我：'), sep = talkSpeaker(d).length
           return { ...ref, place: placeOf(d).slice(1, -1), speaker: heard.slice(0, sep), heard: heard.slice(sep + 1) }
         })
+      }
+      
+      if (lookup?.about) {
+        [pool, scope] = [near, cands].map((list) => list.filter((d) => !d.src.startsWith('對話 ')))
+        if (!pool.length) continue
+        pool = pool.slice(0, size)
       }
       const t1 = Date.now()
       const raw = await rank(q.slice(0, RERANK.queryChars), pool.map((d) => terms?.length && d.text.length > RERANK.docChars ? hitExcerpt(d.text, terms, RERANK.docChars) : d.text.slice(0, RERANK.docChars)))
@@ -1604,8 +1879,9 @@ export function createAutoRecall({ home = HOME_DIR, talkFile = TALK_FILE, now = 
           start += more[j].length + 1
         }
         const turns = cardTurns(text)
-        const correctedAt = cardFixes(text).map(f => ranges.findLast(r=>r.start < turns[f.mine].from).at)
-        return { ...c, text, ...(correctedAt.length && {correctedAt}) }
+        const deferNamedQuotes=Boolean(lookup.originRoom && !lookup.self)
+        const correctedAt = cardFixes(text,{deferNamedQuotes}).map(f => ranges.findLast(r=>r.start < turns[f.mine].from).at)
+        return { ...c, text, ...((correctedAt.length || deferNamedQuotes) && {correctedAt}) }
       }
       if (i < 0) return c
       const more = []

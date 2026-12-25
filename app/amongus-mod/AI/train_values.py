@@ -4,7 +4,8 @@
 
 # 每個數值一個邏輯斯迴歸，權重存成 JSON，她的身體在 Node 裡直接算（src/au/learned.js），玩的時候不用 Python。
 # 用法（在 AI 資料夾裡）：python train_values.py [--skip 不練的片段.txt] 影片1.csv 影片2.csv …
-#   → 每部影片輪流留著當考題印準度（AUC），再用全部影片練一份存 D:\wanwan\amongus\models\values-v1.json
+#   → 每部影片輪流留著當考題印準度（AUC），再用全部影片練一份，存進新的一輪資料夾（models\runs\values-v1-<時間>\values-v1.json）。
+
 
 #   一部被切成幾段時，每段各自當一部（考試也各自當考題）
 import csv
@@ -17,11 +18,12 @@ import time
 
 import numpy as np
 
+from safe_write import evenly, finish, new_file, new_run
 from video_rooms import OUT as ROOMS_FILE, room_of
 from video_scan import ME, parse_names, split_me
 from video_where import SURE, load_map, room_at
 
-OUT = r'D:\wanwan\amongus\models\values-v1.json'
+LIVE = r'D:\wanwan\amongus\models\values-v1.json'  # 線上在用的（她的身體 src/au/learned.js 讀它）；訓練不寫這個檔
 HZ = 5            # video_scan.py 每秒取幾幀
 ON, LIT = 0.6, 0.45
 AHEAD = 1.0       # 答案：接下來幾秒內有按
@@ -54,6 +56,7 @@ def load(path):
         rows = list(csv.DictReader(f))
     col = lambda k: np.array([float(r[k]) if r.get(k) not in (None, '') else 0.0 for r in rows])  # noqa: E731
     s = {'t': col('t')}
+    evenly(path, s['t'], HZ)
     s['alive'] = col('rep_n') > 0.5
     s['impostor'] = col('sab_n') > ON
     lit = lambda k: (col(k + '_n') > ON) & (col(k + '_a') > LIT)  # noqa: E731
@@ -1310,6 +1313,16 @@ def walk_away_summary(rows):
             'walk10': part('walk'), 'vent10': part('vent'), 'cut10': part('cut'), 'stay10': part('stay')}
 
 
+# 把練好的那一份存進新開的一輪資料夾（不碰 LIVE），跑完寫 run.json；回傳存的路徑
+def save(model, videos):
+    run = new_run('values-v1')
+    out = os.path.join(run, os.path.basename(LIVE))
+    with new_file(out) as f:
+        json.dump(model, f, ensure_ascii=False, indent=1)
+    finish(run, kind='values-v1', saved=True, videos=videos, heads=list(model['heads']))
+    return out
+
+
 def main():
     if sys.argv[1:] == ['--selftest']:
         return selftest()
@@ -1437,10 +1450,8 @@ def main():
             total = sum(n for tos in rooms[role].values() for n in tos.values())
             top = sorted(((n, a, b) for a, tos in rooms[role].items() for b, n in tos.items()), reverse=True)[:6]
             print(f'  {role} 換房間 {total} 次；最多的：' + '、'.join(f'{a}→{b} {n}' for n, a, b in top))
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    with open(OUT, 'w', encoding='utf-8') as f:
-        json.dump(model, f, ensure_ascii=False, indent=1)
-    print('存好', OUT, '數值：', list(model['heads']))
+    print('存好', save(model, list(data)), '數值：', list(model['heads']))
+    print(f'線上在用的 {LIVE} 沒有動；要不要換上線由主人決定。')
 
 
 if __name__ == '__main__':

@@ -5,7 +5,7 @@
 
 
 import { askFish, burstGap, createGroupDelivery, callNames, drainOutbox, failedNote, fishParts, FISH_GROUP_OUTBOX_FILE, FISH_OUTBOX_FILE, notOwner, tellGroup, tellTyping } from './providers/fish-bridge.js';
-import { atNames, connectOneBot, createSelfSorter, fetchInOrder, qqAttachments, outgoing, parseMessage, qqForward, qqAccountReference, qqConfirmSend, qqGroupReference, qqPoke, qqQuote, qqReference, qqSaidByHer, qqSelfTyped, qqSelfPictures, qqTargets, qqPhotoBook, photoQuestion, confirmedPhoto, qqToBridge, qqTypedText, rateWait } from './providers/onebot.js';
+import { atNames, connectOneBot, privateEventKey, createSelfSorter, fetchInOrder, qqAttachments, outgoing, parseMessage, qqForward, qqAccountReference, qqConfirmSend, qqGroupReference, qqPoke, qqQuote, qqReference, qqSaidByHer, qqSelfTyped, qqSelfPictures, qqTargets, qqPhotoBook, photoQuestion, confirmedPhoto, qqToBridge, qqTypedText, rateWait } from './providers/onebot.js';
 import { MEDIA_MAX } from './providers/discord-media.js';
 import { voiceMp3 } from './providers/voice.js';
 import { createQQRooms } from './providers/qq-rooms.js';
@@ -13,6 +13,7 @@ import { createFriendBridge } from './providers/qq-friends.js';
 import { autoPick, isOwner, ownerAccounts, picked, readStatus, writeStatus } from './providers/bridges.js';
 import { withReceipt, gaveUpQQ } from '../dsh-bridge/lib/qq-delivery.js';
 import { faceSegment, noteQQReply } from '../dsh-bridge/lib/qq.js';
+import { noticeKey, withdraw } from '../dsh-bridge/lib/withdrawals.js';
 import { GROUP_LOG_FILE, quietRooms, readGroupLog } from '../dsh-bridge/lib/group.js';
 import { isOn } from '../dsh-bridge/lib/settings.js';
 import fs from 'node:fs';
@@ -147,7 +148,11 @@ async function enrich(body, ev) {
   
   if (forwardId) for (const m of images) delete m.qqSticker;
   if (missed.length) log(`傳的檔有 ${missed.length} 個沒收成：${missed.map((m) => `${m.label}（${m.why}）`).join('、').slice(0, 200)}`);
-  const text = names ? parseMessage(raw, names).text : body.text; 
+  const authored = [];
+  const parsed = gid ? parseMessage(raw, names, authored).text : '';
+  const text = names ? parsed : body.text; 
+  const delivered = [quote, fwd.line, text].filter(Boolean).join('\n');
+  const offset = delivered.length - (text?.length ?? 0);
   
   
   const noPicture = !conflict && !forwarded && !images.length && !missed.length && !sent.hasPhoto && !source.hasPhoto &&
@@ -157,8 +162,10 @@ async function enrich(body, ev) {
   const sentPhoto = recall && query === 'self' && await confirmedPhoto(qqPhotoBook(GROUP_LOG_FILE),body.room || 'dm',bot.call,selfId,peer,body.account);
   
   const photoMissing = (sent.hasPhoto || source.hasPhoto) && !images.length && !missed.length;
-  return { ...body, ...(gid && quotedPhotoMissing && {quotedPhotoMissing}), ...(photoMissing && {photoMissing}), ...(photoStamp && {photoStamp}), ...(forwarded && {forwarded:true}), ...(fwd.entries && {publicEntries:fwd.entries}), ...(sentPhoto && {sentPhoto}), ...(recall && query === 'owner' && {askOwnPhoto:true}),
-    ...(programMedia && {called:true}), ...(quotedAccount ? { called: true, quotedAccount: true } : {}), ...(gid ? { quotedSelf, quotedRoom, sourceText: qqTypedText(raw), to:qqTargets(at,selfId,ids,re,source.otherId,raw) } : {}), ...(gid && replyId ? { quotedId: `qq:${gid}:${replyId}` } : {}), text: [quote, fwd.line, text].filter(Boolean).join('\n'), ...(images.length ? { images } : {}), ...(missed.length ? { missed } : {}), ...(place ? { place } : {}) };
+  
+  const unconfirmed=forwarded || forwardId || (replied && (!gid || re!=='self' || conflict));
+  return { ...body, ...(unconfirmed && {unconfirmed:true}), ...(gid && quotedPhotoMissing && {quotedPhotoMissing}), ...(photoMissing && {photoMissing}), ...(photoStamp && {photoStamp}), ...(forwarded && {forwarded:true}), ...(fwd.entries && {publicEntries:fwd.entries}), ...(sentPhoto && {sentPhoto}), ...(recall && query === 'owner' && {askOwnPhoto:true}),
+    ...(programMedia && {called:true}), ...(quotedAccount ? { called: true, quotedAccount: true } : {}), ...(gid ? { quotedSelf, quotedRoom, authored: parsed === text ? authored.map(([a,b]) => [a+offset,b+offset]) : [], sourceText: qqTypedText(raw), to:qqTargets(at,selfId,ids,re,source.otherId,raw) } : {}), ...(gid && replyId ? { quotedId: `qq:${gid}:${replyId}` } : {}), text: delivered, ...(images.length ? { images } : {}), ...(missed.length ? { missed } : {}), ...(place ? { place } : {}) };
 }
 
 
@@ -239,9 +246,11 @@ function originalGroup(body, ev, why) {
   const { at, replyId, forwardId } = parseMessage(raw);
   const ids = ev.ownerIds ?? [owner];
   const names = Object.fromEntries(at.map(id => [id, id === selfId ? '你' : isOwner(id, ids) ? '星夢' : id === 'all' ? '全體成員' : '群友']));
-  const text = at.length ? parseMessage(raw, names).text : body.text;
+  const authored = [];
+  const parsed = parseMessage(raw, names, authored).text;
+  const text = at.length ? parsed : body.text;
   const note = replyId || forwardId ? '（引用或轉發的內容沒收成）' : '';
-  return { ...body, to:qqTargets(at,selfId,ids,replyId ? 'unknown' : '',undefined,raw), ...(sent.hasPhoto && !missed.length && {photoMissing:true}), text: [text, note].filter(Boolean).join('\n'), sourceText: qqTypedText(raw),
+  return { ...body, ...(note && {unconfirmed:true}), authored: parsed === text ? authored : [], to:qqTargets(at,selfId,ids,replyId ? 'unknown' : '',undefined,raw), ...(sent.hasPhoto && !missed.length && {photoMissing:true}), text: [text, note].filter(Boolean).join('\n'), sourceText: qqTypedText(raw),
     place: `QQ・${groupNames.get(gid) ?? gid}`, ...(missed.length ? { missed } : {}) };
 }
 
@@ -332,6 +341,9 @@ const bot = connectOneBot({
   },
   onEvent: (ev) => {
     if (ev.self_id && String(ev.self_id) !== selfId) login(String(ev.self_id));
+    if (ev.post_type === 'notice' && ['friend_recall','group_recall'].includes(ev.notice_type)) {
+      withdraw(path.dirname(GROUP_LOG_FILE),'qq',[noticeKey(ev,groupsNow(),isOwner(ev.user_id,ownersNow()))],log);
+    }
     if (roster.notice(ev)) return;
     if (ev.post_type === 'notice' && ['friend_add', 'friend_delete', 'friend_decrease'].includes(ev.notice_type)) {
       if (ev.notice_type !== 'friend_add') friends.remove(ev.user_id);
@@ -368,7 +380,7 @@ const bot = connectOneBot({
       let beats = 0;
       const beat = setInterval(() => { if (++beats > 37) clearInterval(beat); else typing(); }, 8000);
       let first = true;
-      enrich(r.body, ev).then((body) => askFish({ ...body, via: 'qq' }, { 
+      enrich(r.body, ev).then((body) => askFish({ ...body, via: 'qq', eventKey: privateEventKey(ev) }, { 
         onSay: async (text, quote, voice, face) => {
           if (face) {
             if (!first) await pause(700 + Math.random() * 1800);

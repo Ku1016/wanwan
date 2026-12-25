@@ -1196,6 +1196,69 @@ td.c-acts .btn+.btn{margin-left:6px}
 .au-jump{margin-left:auto;color:var(--accent);background:none;border:none;font-size:13px}
 .au-blank{display:grid;place-content:center;justify-items:center;min-height:165px;text-align:center;gap:8px;color:var(--dim);line-height:1.6}
 .au-blank h2{color:var(--text)}
+.au-compare,.au-compare .ac-body,.au-compare .ac-scroll{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.au-compare .hd,.au-compare .ac-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.au-compare .hd{justify-content:space-between}
+.au-compare .ac-tools,.au-compare .ac-section,.au-compare details{margin:12px 0}
+.au-compare .ac-note{color:var(--dim);font-size:13px;line-height:1.65;margin:4px 0}
+.au-compare .seg{min-width:0;max-width:100%;overflow-x:auto}
+.au-compare select{font:inherit;font-size:13px;background:var(--ux-surface-2);color:var(--ux-ink);border:0;border-radius:10px;padding:8px 10px;min-width:0;max-width:100%}
+.au-compare summary{cursor:pointer;font-weight:550;line-height:1.6}
+.au-compare .ac-scroll{overflow-x:auto;border-radius:12px;margin:12px 0;background:var(--ux-surface)}
+.au-compare table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:13px;line-height:1.55}
+.au-compare th,.au-compare td{text-align:left;vertical-align:top;padding:10px 12px;min-width:5.5em;white-space:normal;overflow-wrap:anywhere}
+.au-compare thead th{background:var(--ux-surface-2);font-size:12px;color:var(--dim)}
+.au-compare tbody tr+tr{border-top:1px solid var(--ux-surface-3)}
+.au-compare b{font-size:16px;font-weight:550}
+.au-compare .btn[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--ux-accent);font-weight:650}
+.au-compare .btn[aria-pressed=true]::before{content:"已選";font-size:12px}
+.au-compare :focus-visible{outline:2px solid var(--ux-accent);outline-offset:-2px}
+.au-compare button:disabled{cursor:default;opacity:.65}
+@container main (max-width:700px){
+  .au-compare th,.au-compare td{padding:8px;min-width:4.5em}
+  .au-compare .hd{align-items:flex-start;flex-direction:column}
+}
+@container main (max-width:375px){
+  .au-compare .seg button{padding-inline:6px;font-size:12px}
+  .au-compare .ac-tools{gap:8px}
+}
+@container main (max-width:320px){
+  .au-compare .seg button{white-space:normal;line-height:1.35;height:auto;min-height:34px}
+}
+.au-shadow{min-width:0;max-width:100%;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.au-shadow .hd,.au-shadow .as-tools{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap}
+.au-shadow .as-state{padding:4px 10px;border-radius:20px;background:var(--ux-surface-2);color:var(--ux-ink);font-size:12px}
+.au-shadow .seg,.au-shadow .as-scroll{min-width:0;max-width:100%;overflow-x:auto}
+.au-shadow .seg button{padding-inline:10px}
+.au-shadow .as-note{font-size:13px;line-height:1.6;color:var(--dim);margin:6px 0}
+.au-shadow h3,.au-shadow summary{font-size:14px;line-height:1.5;font-weight:600;margin:0}
+.au-shadow .as-tools,.au-shadow h3:not(.as-tools h3){margin-top:16px}
+.au-shadow dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,132px),1fr));gap:8px;margin:12px 0}
+.au-shadow dl>div{background:var(--ux-surface-2);border-radius:12px;padding:12px}
+.au-shadow dl>div:first-child{background:var(--ux-accent-soft)}
+.au-shadow dt,.au-shadow thead{font-size:12px;color:var(--dim)}
+.au-shadow dd{font-weight:600;font-size:22px;margin:4px 0 0}
+.au-shadow .as-track{display:grid;align-items:center;grid-template-columns:5em minmax(0,1fr) 4.5em;gap:12px;margin:9px 0;font-size:13px}
+.au-shadow progress{accent-color:var(--ux-accent);width:100%;height:9px;border-radius:9px;overflow:hidden;border:0}
+.au-shadow progress::-webkit-progress-bar{background:var(--ux-surface-3)}
+.au-shadow progress::-webkit-progress-value{background:var(--ux-accent);border-radius:9px}
+.au-shadow .as-track b{text-align:right;font-weight:600}
+.au-shadow details{margin-top:12px;border-top:1px solid var(--ux-surface-3);padding-top:12px}
+.au-shadow summary{cursor:pointer}
+.au-shadow :focus-visible{outline:2px solid var(--ux-accent);outline-offset:-2px}
+.au-shadow table{border-collapse:collapse;width:100%;font-size:13px;line-height:1.6}
+.au-shadow .as-scroll{margin-top:8px;background:var(--ux-surface);border-radius:10px}
+.au-shadow th,.au-shadow td{padding:8px 10px;text-align:right;white-space:nowrap}
+.au-shadow th:first-child{text-align:left;font-weight:550}
+.au-shadow thead{background:var(--ux-surface-2)}
+.au-shadow tbody tr+tr{border-top:1px solid var(--ux-surface-3)}
+.au-shadow code{font-size:12px;user-select:all}
+.au-demo .hd,.au-demo .au-keys{flex-wrap:wrap;justify-content:space-between}
+.au-demo .seg{max-width:100%;overflow-x:auto}
+.au-demo .seg button{padding-inline:8px}
+.au-demo dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,124px),1fr));gap:12px;margin:14px 0 0}
+.au-demo dt{font-size:12px;color:var(--dim)}
+.au-demo dd{margin:5px 0 0;font-weight:550;font-variant-numeric:tabular-nums}
 @container main (min-width:621px){.tabv>.au-score.w4{grid-column:span 4}}
 @container main (max-width:620px){
   .tabv>.au-score{grid-column:span 12;display:grid;grid-template-columns:95px minmax(0,1fr);align-items:center;min-height:auto;gap:5px 10px}
@@ -3352,13 +3415,344 @@ const openChat = (id, hero = null) => go('talk', '', { hero, then: () => { if (s
 
 const flt = { q: '', only: '', via: '' };
 
+function auReplay(data) {
+  let name = 'kill', timer;
+  const fields = ['目前誰在控制', '上次核可', '第一步時間'], values = fields.map(() => $('dd'));
+  const choice = segEl('合成情境', [['kill', '擊殺接續'], ['door', '門前停頓'], ['task', '任務等待']], name, play);
+  const button = btnOf('btn sm', '重播', () => play(name), { type: 'button', 'aria-label': '重播所選合成情境' });
+  const card = $('section', { class: 'card au-demo', 'aria-label': '離線合成回放' }, [
+    $('div', { class: 'hd' }, [$('h2', { text: '合成示範' }), $('span', { class: 'muted', text: '離線回放，不操作遊戲' })]),
+    $('div', { class: 'au-keys' }, [choice, button]),
+    $('dl', { 'aria-live': 'polite', 'aria-atomic': 'true' }, fields.map((text, i) => $('div', {}, [$('dt', { text }), values[i]])))]);
+  
+  function paint({ control, approved, step }) {
+    [control, approved, step].forEach((text, i) => { values[i].textContent = text; });
+  }
+  
+  function play(key) {
+    clearTimeout(timer);
+    name = key;
+    const frames = data[key];
+    let i = 0;
+    
+    function advance() {
+      if (!card.isConnected) return;
+      paint(frames[i++]);
+      if (i < frames.length) timer = setTimeout(advance, 850);
+    }
+    advance();
+  }
+  paint(data[name].at(-1));
+  return card;
+}
+
+function auCompare(data) {
+  const card = $('section', { class: 'card au-compare', 'aria-label': '合成數值比較' });
+  const body = $('div', { class: 'ac-body' });
+  const status = $('div', { class: 'ac-note', 'aria-live': 'polite' });
+  const names = { crew: '船員', imp: '內鬼', go: '前往目標', wait: '原地等待', free: '自由移動', task: '任務操作器',
+    timer: '倒數', animation: '動畫', manual: '手動', missing: '操作器未回報', timeout: '低階控制逾時', offline: '斷線',
+    conflict: '控制衝突', open: '開', closed: '關', move: '移動', kill: '擊殺', report: '報告', vent: '通風口',
+    follow: '跟隨', group: '結伴', unspecified: '未指定實例', present: '已核實', absent: '未見對應目標', done: '已完成', waiting: '等待中', emergency: '緊急任務',
+    sawKill: '看到擊殺', sawVent: '看到鑽管', sawVisualTask: '看到任務動畫', nearBody: '靠近屍體', lastWithVictim: '最後同行',
+    followsMe: '持續跟隨', withMeMinute: '同行一分鐘', nearMe: '持續靠近', seenVenting: '鑽管時有人在場', accuse: '指控',
+    accused: '被指控', accusedMe: '被指控', support: '作證', exile: '放逐', death: '死亡', left: '離場',
+    known: '已知', partial: '部分已知', unknown: '未知', not_applicable: '不適用', policy: '策略', nav: '導航', operator: '操作器' };
+  let tab = 0, game = 0, run = 1, index = 2, segment = 0, question = 0, ticket = 0, choice, locked, result, busy = false;
+  
+  function name(k) { return names[k] ?? k ?? '未知'; }
+  
+  function time(ms) { return ms == null ? '—' : Number((ms / 1000).toFixed(3)) + ' 秒'; }
+  
+  function note(text) { return $('div', { class: 'ac-note', text }); }
+  
+  function segments(label, items, selected, change) {
+    const group = segEl(label, items.map((v, i) => [i, v]), selected, change);
+    group.addEventListener('keydown', e => {
+      if (e.key !== 'Home' && e.key !== 'End') return;
+      e.preventDefault();
+      const buttons = group.querySelectorAll('button'), target = buttons[e.key === 'Home' ? 0 : buttons.length - 1];
+      target.focus(); target.click();
+    });
+    return group;
+  }
+  
+  function select(label, items, selected, change) {
+    const el = $('select', { 'aria-label': label }, items.map((text, i) => $('option', { value: i, text })));
+    el.value = String(selected);
+    el.addEventListener('change', () => change(Number(el.value)));
+    return el;
+  }
+  
+  function table(label, headers, rows) {
+    return $('div', { class: 'ac-scroll', tabindex: '0', role: 'region', 'aria-label': label }, $('table', { 'aria-label': label }, [
+      $('thead', {}, $('tr', {}, headers.map(text => $('th', { scope: 'col', text })))),
+      $('tbody', {}, rows.map(row => $('tr', {}, row.map((v, i) => $(i ? 'td' : 'th', i ? {} : { scope: 'row' }, [typeof v === 'object' && v ? v : String(v ?? '—')])))))]));
+  }
+  
+  function score(x) {
+    const reasons = x.status === 'known' ? x.parts.map(([n, why]) => (n > 0 ? '+' : '') + Number(n.toFixed(2)) + ' ' + why) : x.missingReasons;
+    return $('div', {}, [$('b', { text: x.value ?? name(x.status) }), reasons.length ? note(reasons.join('、')) : null]);
+  }
+  
+  function denominators(r) {
+    const d = r.denominators, list = Object.entries(d.actions).filter(([, v]) => v.opportunity || v.applied);
+    const visible = Object.entries(d.visible).map(([key, v]) => key + ' ' + v.known + '／' + v.eligible + '（未知 ' + v.unknown + '）');
+    const actions = list.map(([key, v]) => name(key) + ' ' + v.applied + ' 次，' +
+      Object.entries(v.sources).map(([k, n]) => name(k) + ' ' + n).join('、') + '。合法 ' + v.status.合法 + '、違規 ' + v.status.違規 +
+      '、互斥 ' + v.status.互斥 + '、資格未知 ' + v.status.未知 + '。可操作機會中採用 ' + v.adopted + '／' + v.opportunity);
+    const results = list.map(([key, v]) => name(key) + ' 確認 ' + v.confirmed + '／' + v.applied + '。' +
+      Object.entries(v.results).map(([k, n]) => k + ' ' + n).join('、'));
+    return $('details', {}, [$('summary', { text: '整局核對 · 看得見、實際做過、結果已確認' }),
+      ...[['看得見（已知／可核對）', visible], ['實際做過', actions], ['結果已確認', [...results, '公告 ' + d.announcements + ' 件']],
+        ['排除原因', r.excluded.map(x => time(x.at) + ' ' + x.reason)]].map(([title, lines]) =>
+        $('div', { class: 'ac-section' }, [$('strong', { text: title }), note(lines.join('。') || '無可核對樣本')]))]);
+  }
+  
+  function numbers(g) {
+    const area = $('div'), controls = $('div', { class: 'ac-tools' });
+    const prev = btnOf('btn sm', '上一筆', () => show(index - 1)), next = btnOf('btn sm', '下一筆', () => show(index + 1));
+    const points = select('讀值時間', g.runs[0].probes.map(p => time(p.at)), index, show);
+    const mode = segments('交付方式', ['只送原件', '注入重送'], run, i => { run = i; show(index); });
+    
+    function show(to) {
+      try {
+        const r = g.runs[run];
+        index = Math.max(0, Math.min(r.probes.length - 1, to));
+        const p = r.probes[index], blocked = r.blocked.filter(e => e.at <= p.at);
+        points.value = String(index); prev.disabled = !index; next.disabled = index === r.probes.length - 1;
+        status.textContent = '第 ' + (index + 1) + ' 筆，共 ' + r.probes.length + ' 筆 · ' + time(p.at) + ' · 候選攔截 ' + blocked.length + ' 次';
+        const rows = p.rows.map(id => data.dictionary[id]).map(x => [x.label + (x.who ? ' · ' + x.who : ''), score(x.a), score(x.b),
+          x.delta == null ? '—' : (x.delta > 0 ? '+' : '') + x.delta]);
+        const timers = p.timers.map((t, i) => (i ? '候選' : '現行') + '交付 ' + p.counts[i] + ' 次，最後事件 ' + time(t.lastEvent) +
+          (t.ventUntil != null ? '，鑽管風險至 ' + time(t.ventUntil) : '') + (t.accusedUntil != null ? '，指控至 ' + time(t.accusedUntil) : '') +
+          Object.entries(t.stuck).map(([who, until]) => '，' + who + ' 靠近至 ' + time(until)).join(''));
+        area.replaceChildren(table('分數與依據', ['項目', '現行 A', '候選 B', 'B − A'], rows),
+          ...blocked.map(e => note(time(e.at) + ' 攔截 ' + name(e.kind) + ' #' + e.id + '，原件在 ' + time(e.sourceAt))),
+          note(timers.join('。')), note('目擊人數只估算視野內距目標小於 5 格的非隊友。九項行動機率及會議投票均未估計。'), denominators(r));
+      } catch { failed(); }
+    }
+    controls.append(mode, prev, points, next);
+    body.append(controls, status, area);
+    show(index);
+  }
+  
+  function styles(g) {
+    const evidence = g.runs[0].evidence, rows = [], area = $('div');
+    for (const [i, list] of [evidence.direct, evidence.position, evidence.claims, evidence.public].entries()) for (const e of list) {
+      const cells = ['', '', '', ''];
+      cells[i] = name(e.kind) + ' · ' + (e.who ?? (i === 2 ? '座位' + e.speaker + ' → ' + (e.target || '本人') + (e.accepted ? '（採計）' : '（未採計）')
+        : '座位' + e.seat + '（' + (e.faction ? name(e.faction) : '未公布陣營') + '）'));
+      rows.push([e.at, ...cells]);
+    }
+    rows.sort((a, b) => a[0] - b[0]);
+    const pick = select('開發片段', g.clips.map(x => time(x.anchor) + ' 起 · 6 秒'), segment, draw);
+    
+    function draw(i) {
+      try {
+        segment = i;
+        const x = g.clips[i];
+        area.replaceChildren($('div', { class: 'ac-tools' }, [$('strong', { text: x.label }), note(x.reason)]),
+          note(name(g.role) + ' · ' + name(x.goal) + ' · 門況 ' + name(x.scene) + ' · 等待 ' + (x.waits.join('、') || '無')),
+          note('任務步數 ' + (x.steps ?? '—') + ' · 淨位移 ' + (x.displacement ?? '—') + ' · 接管 ' + x.takeovers + ' 次 · 平均跟隨距離 ' + (x.follow ?? '—')),
+          x.intervals.length ? table('可動區間', ['片內起訖', '量測至', '可動時間', '進度', '最長停頓', '首次回頭', '轉向', '直路可多推進'],
+            x.intervals.map(t => [time(t.from) + ' ～ ' + time(t.to), time(t.measuredTo), time(t.duration), t.progress, time(t.longest), time(t.firstTurn), t.turns, t.gain])) : note('本段沒有可比較的自主移動區間。'),
+          note('可行對照只取已知可動直路，每秒一格，最多走到目標。短停、回頭或沒有直接收益本身不算失誤。'));
+      } catch { failed(); }
+    }
+    body.append(table('整局證據時間線', ['時間', '親眼目擊', '位置推論', '他人說法', '公開公告'], rows.map(([at, ...rest]) => [time(at), ...rest])),
+      $('div', { class: 'ac-tools' }, [$('strong', { text: '風格與等待' }), pick]), area);
+    draw(segment);
+  }
+  
+  function practice() {
+    const item = data.practice[question], answers = $('div', { class: 'ac-tools', role: 'group', 'aria-label': '你的分類' });
+    const feedback = $('div', { 'aria-live': 'polite', class: 'ac-section' });
+    const buttons = data.labels.map(label => btnOf('btn sm', label, () => {
+      if (locked) return;
+      choice = label; update();
+    }));
+    const submit = btnOf('btn primary', '鎖定並核對', reveal);
+    
+    function update(error = false) {
+      buttons.forEach((el, i) => { el.disabled = !!locked; el.setAttribute('aria-pressed', String(choice === data.labels[i])); });
+      submit.disabled = !choice || busy || !!result;
+      feedback.replaceChildren();
+      if (result) feedback.append($('strong', { text: '你的選擇 · ' + choice + '　量尺分類 · ' + result.prediction + '　參考答案 · ' + result.reference }),
+        note('量尺依據 · ' + result.basis), note('出題依據 · ' + result.reason + '。可動 ' + time(result.freeMs) + '，直路進度差 ' + result.delta + ' 格。'));
+      else feedback.textContent = error ? '未取得詳情。可重試，或確認工作台已更新並重開。' : busy ? '正在核對…' : '選擇只保留在目前頁面。';
+    }
+    
+    async function reveal() {
+      if (!choice || busy || result) return;
+      const seq = ++ticket;
+      locked = true; busy = true; update();
+      try {
+        const r = await api('/api/detail?m=au&q=' + encodeURIComponent(item.code));
+        if (ticket !== seq) return;
+        if (r && !r.error && r.code === item.code && data.labels.includes(r.prediction) && data.labels.includes(r.reference) &&
+          typeof r.reason === 'string' && r.reason.trim() && typeof r.basis === 'string' && r.basis.trim() &&
+          Number.isFinite(r.delta) && Number.isFinite(r.freeMs)) result = r;
+      } catch { /* 公開版省略內部註記 */ }
+      if (ticket === seq) { busy = false; update(!result); }
+    }
+    
+    function next() {
+      question = (question + 1) % data.practice.length;
+      ticket++; choice = result = null; busy = locked = false; render();
+    }
+    answers.append(...buttons);
+    const rows = item.clip.frames.map(r => [time(r.t), name(r.intent), name(r.control), r.canMove == null ? '未知' : r.canMove ? '可動' : '不可動',
+      name(r.door), r.route == null ? '未知' : r.route ? '可走' : '不通', r.vision ? '有' : '缺', r.x, r.y, r.remaining,
+      r.offset ? r.offset.x + '，' + r.offset.y : '—', r.direction == null ? '—' : r.direction > 0 ? '向前' : '回頭', r.age, r.fresh == null ? '未知' : r.fresh ? '有' : '無', r.steps,
+      r.inVent == null ? '未知' : r.inVent ? '是' : '否', r.revoked ? '有' : '無', r.phase + '／' + r.epoch,
+      r.sample ? '畫面' : '幀間', r.ops.map(op => name(op.source) + ' · ' + name(op.kind)).join('、') || '—',
+      r.linked ? '未中斷' : '無法核對', ['task','follow','kill','report'].includes(r.intent) ? name(r.targetState) : '—',
+      r.ops.filter(op => op.applied).map(op =>
+        op.permitted == null ? '未知' : op.permitted ? '合法' : '未符合').join('、') || '—']);
+    body.append($('div', { class: 'ac-tools' }, [$('strong', { text: '練習 ' + (question + 1) + '／' + data.practice.length }), btnOf('btn sm', '下一題', next)]),
+      note('前 2 秒是脈絡，請判斷後 4 秒的行為。表格可左右捲動。'),
+      table('練習片可見觀察', ['時間', '授權', '控制', '可動', '門', '路', '視野', 'X', 'Y', '目標距離', '目標相對位置', '實採', '觀察至採用（毫秒）', '新資訊', '步數', '在管', '撤銷', '階段／控制代次', '取樣', '操作來源', '目標關聯', '目標狀態', '實採資格'], rows),
+      answers, submit, feedback);
+    update();
+  }
+  
+  function failed() { card.replaceChildren($('h2', { text: '合成數值比較' }), note('比較資料未載入，請確認工作台已更新。')); }
+  
+  function render() {
+    try {
+      body.replaceChildren();
+      if (tab === 2) return practice();
+      const picker = select('開發合成局', data.games.map((g, i) => '第 ' + (i + 1) + ' 局 · ' + name(g.role)), game, i => { game = i; render(); });
+      body.append($('div', { class: 'ac-tools' }, [picker, note('開發合成局 · 重送只注入計分函式，未驗證線上缺陷。')]));
+      if (tab === 0) numbers(data.games[game]); else styles(data.games[game]);
+    } catch { failed(); }
+  }
+  try {
+    if (!data?.games?.length || !data.practice?.length) throw Error();
+    const tabs = segments('合成數值比較分頁', ['數值並排', '目擊與風格', '盲標核對'], tab, i => { tab = i; ticket++; busy = false; render(); });
+    card.append($('div', { class: 'hd' }, [$('h2', { text: '合成數值比較' }), tabs]),
+      note('只供主人查看 · 純合成對照，未使用真人樣本 · 不操作遊戲 · 正式封存結果未載入'), body);
+    render();
+  } catch { failed(); }
+  return card;
+}
+
+function auShadow(data) {
+  const card = $('section', { class: 'card au-shadow', 'aria-label': '離線策略影子比較' });
+  const note = text => $('p', { class: 'as-note', text });
+  const title = text => $('h3', { text });
+  const ratio = (n, total) => total ? n + '/' + total : '未驗';
+  const versions = [['fixed', '固定腳本'], ['a', '策略 A'], ['b', '策略 B']];
+  const reasons = { timeout: '逾時', unsupported: '未支援', revoked: '撤銷', no_route: '無路' };
+  
+  function table(label, headers, rows) {
+    return $('div', { class: 'as-scroll', tabindex: '0', role: 'region', 'aria-label': label }, [
+      $('table', { 'aria-label': label }, [
+        $('thead', {}, [$('tr', {}, headers.map(text => $('th', { scope: 'col', text })))]),
+        $('tbody', {}, rows.map(row => $('tr', {}, row.map((text, i) =>
+          i ? $('td', { text }) : $('th', { scope: 'row', text }))))),
+      ]),
+    ]);
+  }
+  
+  function unavailable() {
+    card.replaceChildren($('h2', { text: '策略影子比較' }), note('離線摘要未載入，其他對局資料仍可查看。'));
+    return card;
+  }
+  if (data?.error || data?.mode !== 'synthetic_untrained' || data.adopted !== false) return unavailable();
+  const body = $('div', { 'aria-live': 'polite' });
+  
+  function draw(role) {
+    const rows = data.rows.filter(r => role === 'all' || r.role === role);
+    const tasks = rows.filter(r => r.task), supported = tasks.filter(r => r.supported);
+    const sum = key => rows.reduce((total, r) => total + r[key], 0);
+    const done = (xs, key) => xs.filter(r => r[key].reason === 'verified').length;
+    const decisions = sum('decisions');
+    const metrics = [['A、B 選擇不同', sum('different'), decisions],
+      ['支援局數', rows.filter(r => r.supported).length, rows.length], ['支援任務', supported.length, tasks.length]];
+    
+    function branch([key, name]) {
+      const count = k => rows.reduce((n, r) => n + r[key][k], 0);
+      const failed = Object.entries(reasons).map(([k, label]) => {
+        const n = rows.filter(r => r[key].reason === k).length;
+        return n ? label + ' ' + n : '';
+      }).filter(Boolean);
+      return [name, ratio(done(tasks, key), tasks.length), ratio(done(supported, key), supported.length),
+        count('progress'), count('waits'), count('mistakes'), count('violation'), failed.join('、') || '無'];
+    }
+    
+    function groups(key, names) {
+      return Object.entries(names).map(([id, name]) => {
+        const xs = rows.filter(r => r[key] === id);
+        return [name, ratio(xs.filter(r => r.supported).length, xs.length),
+          ...versions.map(([k]) => ratio(done(xs, k), xs.length))];
+      });
+    }
+    body.replaceChildren(
+      $('dl', {}, metrics.map(([text, n, total]) => $('div', {}, [
+        $('dt', { text }), $('dd', { text: ratio(n, total) })]))),
+      note('固定腳本提供 ' + sum('frames') + ' 幀觀察，只有 ' + decisions + ' 次能選動作。與腳本選擇不同的次數為 A ' +
+        ratio(sum('vsA'), decisions) + '、B ' + ratio(sum('vsB'), decisions) + '。'),
+      title('獨立分支完成局數'),
+      ...versions.map(([key, name]) => {
+        const n = done(rows, key);
+        return $('div', { class: 'as-track' }, [$('span', { text: name }),
+          $('progress', { max: rows.length, value: n, 'aria-label': name + '完成局數' }),
+          $('b', { text: ratio(n, rows.length) })]);
+      }),
+      note('三版從相同起點各走一次。影子預測不會改變固定腳本的走法。'),
+      $('details', {}, [$('summary', { text: '退回原因、任務進度與資料覆蓋' }),
+        table('分支核實結果', ['版本', '全體任務完成', '支援內完成', '進度步', '合法等待步', '可免失誤', '越權', '未完成原因'],
+          versions.map(branch)),
+        note('任務分母排除離場接續。進度只算已核實的操作步驟，合法等待包含操作、等門與會議。'),
+        table('各組支援與完成局數', ['地圖或任務族', '支援局數', '固定完成', 'A 完成', 'B 完成'], [
+          ...groups('layout', { fork: '分岔', loop: '環路', islands: '分區平台' }),
+          ...groups('family', { service: '服務', relay: '接力', inspection: '檢查', unknown: '未知' }),
+        ])]));
+  }
+  try {
+    const filter = segEl('影子比較角色', [['all', '全部'], ['crew', '船員'], ['impostor', '內鬼']], 'all', draw);
+    draw('all');
+    const ms = n => n === null ? '未返回' : n.toFixed(3) + ' ms';
+    const times = ['a', 'b'].map(k => {
+      const t = data.latency[k];
+      return ['策略 ' + k.toUpperCase(), data.models[k].slice(0, 12), ms(t.first), ms(t.p99),
+        ratio(t.missing, t.samples), t.within ? '符合' : '未通過'];
+    });
+    card.append(
+      $('div', { class: 'hd' }, [$('h2', { text: '策略影子比較' }), $('span', { class: 'as-state', text: '離線合成 · 維持現行' })]),
+      note('A、B 都是未訓練的示範策略，僅供檢查比較流程。提示、避險和模型分開核准，本頁不會切換。'),
+      $('div', { class: 'as-tools' }, [title('同一觀察的影子預測'), filter]), body,
+      title('版本與反應耗時'),
+      table('整批 CPU 推論耗時', ['版本', '權重指紋', '首次呼叫', '預熱後 P99', '未返回', '15 ms 檢查'], times),
+      note('單執行緒 CPU，依序測 A、B。每版預熱 10 次再測 100 次。未返回算無限慢，缺一筆就不通過。'),
+      note('實機合法起步 P95、新目標策略抵達 P95、導航代步幀占比與真人表現均未驗。'),
+      $('details', {}, [$('summary', { text: '完整指紋與第三期歷史紀錄' }),
+        ...[['策略 A', data.models.a], ['策略 B', data.models.b], ['觀察契約', data.schema],
+          ['合成批次', data.batch], ['摘要', data.version]].map(([label, text]) =>
+          $('p', { class: 'as-note' }, [label + '　', $('code', { text })])),
+        note('第三期 v2.873 r2 合成盲評另計。父代 18deac361149 與 RSI 子代 00a7405047b1 各完成 18/24，固定腳本 22/24。父子差距為零，沒有採用新權重。')]));
+    return card;
+  } catch { return unavailable(); }
+}
+
 let auSelected = 'self';
 function auView(p, t) {
+  
+  const alert = t.items.at(-1)?.b.auMod?.bad ? plain(p, { ...t, items: t.items.slice(-1) }) : [];
+  if (alert.length) t = { ...t, items: t.items.slice(0, -1) };
   const blocks = t.items.map(i => i.b), meta = blocks[0]?.au;
   const item = (id, key, make, cls = '') => ({ k: 'au|' + id, ms: ['au'], key: JSON.stringify(key), cls, make });
   const rest = n => plain(p, { ...t, items: t.items.slice(n) });
-  if (!meta && !blocks[0]?.emptyGame) return plain(p, t);
-  if (!meta) return [item('empty', blocks[0], () => $('section', { class: 'card au-blank' }, [
+  const sample = blocks[0]?.synthetic;
+  const replay = sample ? [{ ...item('replay', sample, () => auReplay(sample)), ms: [] }] : [];
+  const comparison = blocks[0]?.compare;
+  const compareCard = comparison ? [{ ...item('compare', comparison.version ?? comparison.error, () => auCompare(comparison)), ms: [] }] : [];
+  const shadow = blocks[0]?.shadow;
+  const shadowCard = shadow ? [{ ...item('shadow', shadow.version ?? shadow.error, () => auShadow(shadow)), ms: [] }] : [];
+  if (!meta && !blocks[0]?.emptyGame) return [...alert, ...plain(p, t)];
+  if (!meta) return [...alert, ...shadowCard, ...replay, ...compareCard, item('empty', blocks[0], () => $('section', { class: 'card au-blank' }, [
     $('h2', { text: '還沒有對局紀錄' }), $('span', { text: '進入一局後，每 5 秒會在這裡留下一筆狀態。' })])), ...rest(1)];
   const charts = blocks.filter(b => b.type === 'html' && b.au), table = blocks.find(b => b.type === 'table');
   const { at, stages, live, role, phase, goal, parts } = meta, last = at.length - 1;
@@ -3471,7 +3865,7 @@ function auView(p, t) {
     show(auSelected);
     return $('section', { class: 'card au-story' }, [$('div', { class: 'hd' }, [$('h2', { text: '對局走勢' }), seg]), body]);
   });
-  return [head, ...cards, graph, ...roster, ...rest(blocks.indexOf(table) + 1)];
+  return [...alert, head, ...cards, graph, ...shadowCard, ...replay, ...compareCard, ...roster, ...rest(blocks.indexOf(table) + 1)];
 }
 
 const VIEWS = {

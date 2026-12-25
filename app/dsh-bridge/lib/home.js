@@ -717,7 +717,7 @@ export function createHome(ctx, { dir = HOME_DIR, stateFile = STATE_FILE, talkFi
   
   
   
-  async function say(text, { onSay = () => {}, hint = '', via = 'discord', plain = true, inVoice = false, ticket, recentPhoto, account } = {}) {
+  async function say(text, { onSay = () => {}, hint = '', via = 'discord', plain = true, inVoice = false, ticket, recentPhoto, account, eventKey } = {}) {
     const heardAt = ticket?.heardAt ?? now().toISOString()
     if (ticket) await ticket.previous
     const sid = await session()
@@ -758,14 +758,14 @@ export function createHome(ctx, { dir = HOME_DIR, stateFile = STATE_FILE, talkFi
     
     s.running = true; s.runningSince = now().getTime(); s.lastActivity = now().getTime(); s.lastOwner = now().getTime(); s.afterChat = true; s.lastVia = viaOf(via)
     try {
-      const arrival = sc.tracksRequests && { via: turn.via, ...qqAccount(via, account), heardAt: Date.parse(heardAt), ...(inVoice && { inVoice:true }), plain: plain && !text.startsWith('（語音頻道') }
+      const arrival = sc.tracksRequests && { via: turn.via, ...qqAccount(via, account), heardAt: Date.parse(heardAt), ...(eventKey && {eventKey}), ...(inVoice && { inVoice:true }), plain: plain && !text.startsWith('（語音頻道') }
       const send = (mode) => sc.prompt({ requestId, sessionId: sid, mode, ...arrival, ...(recentPhoto && arrival && via==='qq' && !inVoice && {recentPhoto}), content: [{ type: 'text', text: `${text}${hint}` }] }, new AbortController().signal)
       if (steer) { try { await send('steer') } catch { if (!sc.tracksRequests) accept(); await send('queue') } } else await send('queue') 
       ticket?.release() 
       save()
       await l.done
     } finally { lives.splice(lives.indexOf(mine), 1); l.stop(); try { offHeard?.() } catch { /* 公開版省略內部註記 */ } if (sayHer === turn) sayHer = null; s.running = false; s.lastActivity = now().getTime() }
-    note({ kind: 'say', me: text, her, heardAt, saidAt: turn.saidAt ?? null })
+    note({ kind: 'say', me: text, her, heardAt, plain: plain===true && !inVoice && !text.startsWith('（語音頻道'), ...(eventKey && {eventKey}), saidAt: turn.saidAt ?? null })
     
     if (sub?.follow && her.length) { const ownerAt = s.lastOwner; setTimeout(() => follow(ownerAt).catch((err) => log('潛意識接話沒看成：', String(err?.message ?? err).slice(0, 120))), SUB.followMs).unref?.() }
     return { ok: true, said: her.length, note: her.length ? '' : '她這次沒說話。' }

@@ -14,14 +14,28 @@ import { fileURLToPath } from 'node:url'
 
 export const noPicPaths = (t) => String(t ?? '').replace(/\s*（(?:他?傳了|他回覆的那則的圖|你們這一串在講的圖)[^）「」]*?[\\/]pics[\\/][^）「」]*）/g, '').replace(/\s*(?:[A-Za-z]:)?[\\/][^\s（）()「」]*?[\\/]pics[\\/][^\s）)」]*/g, '')
 
+
+export function bracketEnds(text) {
+  const ends = new Map(), stack = []
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '[') stack.push(i)
+    else if (text[i] === ']' && stack.length) ends.set(stack.pop(), i + 1)
+  }
+  return ends
+}
+
 export const QUOTE_LIMIT = 300
 
 export const UNCONFIRMED_QQ = '你的帳號（沒查到是你發的）'
 
 export const HAND_TYPED_QQ = '星夢用你的帳號發的'
 
+export function quoteText(text) {
+  return String(text ?? '').trim().replace(/[^\S\uFEFF]+/gu, gap => /[\r\n\v\u2028\u2029]/u.test(gap) ? '\v' : ' ')
+}
+
 export function quoteBody(text) {
-  const t = String(text ?? '').replace(/\s+/g, ' ').trim()
+  const t = quoteText(text)
   return t.length > QUOTE_LIMIT ? `${t.slice(0, QUOTE_LIMIT)}…` : t
 }
 

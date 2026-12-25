@@ -111,9 +111,10 @@ export function diffModel(p) {
 }
 
 
-export function listJobs(p, limit = SING.jobs) {
+export function listJobs(p, limit = SING.jobs, since = 0) {
   let dirs = [];
   try { dirs = fs.readdirSync(p.jobs); } catch { return []; }
+  if (since) dirs = dirs.filter((d) => { try { return fs.statSync(path.join(p.jobs, d, 'job.json')).mtimeMs >= since; } catch { return false; } });
   return dirs.map((d) => readJson(path.join(p.jobs, d, 'job.json'), null)).filter(Boolean).sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, limit);
 }
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };

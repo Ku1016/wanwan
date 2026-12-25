@@ -68,8 +68,8 @@ export function catchPhrases(who = LEARN.who, dir = LEARN.dir) {
   return phraseCache.list
 }
 
-export function somePhrases(n = PHRASES.pick, { list = catchPhrases(), rand = Math.random } = {}) {
-  const pool = [...list], out = []
+export function somePhrases(n = PHRASES.pick, { list = catchPhrases(), rand = Math.random, allow } = {}) {
+  const pool = allow ? list.filter(allow) : [...list], out = []
   while (out.length < n && pool.length) out.push(...pool.splice(Math.floor(rand() * pool.length), 1))
   return out
 }
@@ -143,9 +143,9 @@ export function createCollector({ who = LEARN.who, dir = LEARN.dir, now = Date.n
     recent(n = 30) { return items.slice(-n).map((p) => rowOf(humans(p), who)).join('\n') },
     
     
-    sample(n = 8, rand = Math.random) {
+    sample(n = 8, rand = Math.random, allow) {
       
-      const pool = items.map(humans).filter((p) => { const b = p.before?.at(-1); return b && p.reply && !String(b.name).startsWith(who) })
+      const pool = items.map(humans).filter((p) => { const b = p.before?.at(-1); return b && p.reply && (!allow || allow(p.reply)) && !String(b.name).startsWith(who) })
       const out = []
       while (out.length < n && pool.length) out.push(...pool.splice(Math.floor(rand() * pool.length), 1))
       return out
@@ -154,7 +154,7 @@ export function createCollector({ who = LEARN.who, dir = LEARN.dir, now = Date.n
     
     
     
-    async similar(texts, { n = SIMILAR.n, at = now(), toward = false, place = '', must = false } = {}) {
+    async similar(texts, { n = SIMILAR.n, at = now(), toward = false, place = '', must = false, allow } = {}) {
       await twReady
       if (!index) { index = { grams: items.map(gramsOf), df: new Map() }; count(index.grams, 1) }
       const q = new Set((texts ?? []).slice(-SIMILAR.lines).flatMap((t) => [...bigrams(t)]))
@@ -163,7 +163,7 @@ export function createCollector({ who = LEARN.who, dir = LEARN.dir, now = Date.n
       const qTo = toward ? new Set((texts ?? []).flatMap((t) => [...bigrams(noNames(t, who))])) : null
       const top = items.map((raw, i) => {
         const p = humans(raw) 
-        if (at - (p.at ?? 0) < SIMILAR.skipMs || shown.includes(key(p))) return null
+        if (at - (p.at ?? 0) < SIMILAR.skipMs || shown.includes(key(p)) || (allow && !allow(p.reply))) return null
         let hits = 0
         if (toward) {
           const to = toWho(p, who)

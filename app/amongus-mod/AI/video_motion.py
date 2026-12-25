@@ -9,6 +9,8 @@ import sys
 import cv2
 import numpy as np
 
+from safe_write import frame_rate, fresh, new_file, retrieve, time_gap, whole
+
 PX_PER_UNIT = 120  # 720p 畫面上遊戲裡 1 格是幾 px（鏡頭的 orthographicSize 3）
 SMALL = 4          # 縮小幾倍再比（320x180）
 
@@ -23,16 +25,16 @@ def prep(img, mask):
 
 # 掃整部影片；存 .motion.csv，回傳列數
 def scan(video, fps=5.0):
+    out = fresh(os.path.splitext(video)[0] + '.motion.csv')  # 已經算過的不覆蓋
     cv2.setNumThreads(1)
     mask = np.ones((720 // SMALL, 1280 // SMALL), np.float32)
     for x0, y0, x1, y1 in STILL:
         mask[y0 // SMALL:y1 // SMALL, x0 // SMALL:x1 // SMALL] = 0
     win = cv2.createHanningWindow((1280 // SMALL, 720 // SMALL), cv2.CV_32F)
     cap = cv2.VideoCapture(video)
-    src = cap.get(cv2.CAP_PROP_FPS)
-    out = os.path.splitext(video)[0] + '.motion.csv'
-    prev, rows, i, nxt = None, 0, 0, 0.0
-    with open(out, 'w', newline='', encoding='utf-8') as f:
+    src = frame_rate(cap, video)
+    prev, rows, i, nxt, off = None, 0, 0, 0.0, 0.0  # off：下面的 t 跟影片自己的時間最多差幾秒
+    with new_file(out, newline='') as f:  # 整部掃完才出現；掃到一半停掉不留半份
         w = csv.writer(f)
         w.writerow(['t', 'dx', 'dy', 'conf'])
         while cap.grab():
@@ -41,7 +43,8 @@ def scan(video, fps=5.0):
             if t < nxt:
                 continue
             nxt += 1 / fps
-            _, img = cap.retrieve()
+            img = retrieve(cap, video)
+            off = max(off, time_gap(cap, t))
             g = prep(img, mask)
             if prev is None:
                 w.writerow([round(t, 2), 0, 0, 0])
@@ -51,6 +54,9 @@ def scan(video, fps=5.0):
                 w.writerow([round(t, 2), round(-dx * SMALL / PX_PER_UNIT, 3), round(dy * SMALL / PX_PER_UNIT, 3), round(float(conf), 2)])
             prev = g
             rows += 1
+        whole(video, i, src, cap.get(cv2.CAP_PROP_FRAME_COUNT), off)  # 沒讀完、時間對不上就停在這裡，不交付
+        if rows < 2:  # 只取到第一幀時沒有別的時間可以比，上面看不出來：檔頭的每秒幾幀多寫很多倍、旁邊又沒有 .info.json 就會這樣
+            raise SystemExit(f'{video} 整部只取到 {rows} 幀：檔頭的每秒幾幀寫錯了。沒有存檔；把影片重新封裝或重新下載再重跑。')
     return rows
 
 

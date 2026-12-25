@@ -47,8 +47,8 @@ function corpus(file) {
 }
 
 
-export function samplePairs(text, { file = [MOUTH.corpus, MOUTH.tieba, ...MOUTH.forums], top = MOUTH.top, random = MOUTH.random, rand = Math.random, explicitFirst = false, featured = PLAYFUL, avoid = '' } = {}) {
-  const list = corpus(file)
+export function samplePairs(text, { file = [MOUTH.corpus, MOUTH.tieba, ...MOUTH.forums], top = MOUTH.top, random = MOUTH.random, rand = Math.random, explicitFirst = false, featured = PLAYFUL, avoid = '', allow } = {}) {
+  const list = allow ? corpus(file).filter(({p})=>allow(p.reply)) : corpus(file)
   if (!list.length) return []
   const q = grams(text)
   const best = list.map(({ p, g }) => { let n = 0; for (const x of g) if (q.has(x)) n += x.length; return { p, g, n: n / Math.sqrt(g.size + 4) } }).sort((a, b) => b.n - a.n)
@@ -77,7 +77,7 @@ export function samplePairs(text, { file = [MOUTH.corpus, MOUTH.tieba, ...MOUTH.
 
 
 
-export async function mouthSay(draft, recent = '', { group = false, ask = askModel, judge, pick = samplePairs } = {}) {
+export async function mouthSay(draft, recent = '', { group = false, ask = askModel, judge, pick = samplePairs, selectStyle } = {}) {
   const d = String(draft ?? '').trim()
   if (!d || SILENT.test(d) || !d.replace(/[（(][^（）()]*[）)]/g, '').trim()) return null 
   await twReady
@@ -86,7 +86,9 @@ export async function mouthSay(draft, recent = '', { group = false, ask = askMod
   try {
     const gist = await say(`下面這句是一個人要回的話。用一句平淡的話寫出它想表達的意思：換成自己的字詞，人名、歌名、數字、時間照原本的寫，不加引號。\n最近的對話：\n${chat}\n要回的：「${d}」`, 120)
     if (!gist) return null
-    const samples = pick(chat.split('\n').slice(-3).map((l) => l.replace(/^[^：]*：/, '')).join(' '))
+    const candidates = pick(chat.split('\n').slice(-3).map((l) => l.replace(/^[^：]*：/, '')).join(' '), {allow:selectStyle?.allow})
+    const samples=selectStyle ? selectStyle({samples:candidates,target:chat.split('\n').at(-1)}).samples : candidates
+    if (selectStyle && candidates.length && !samples.length) return null
     
     const prompt = `你是晚晚（汀晚）。星夢是你的朋友，你們很熟。\n\n${samples.length ? `下面是一些真人在 Discord 群組聊天時，別人說了一句、他們怎麼回（看口氣和接法）：\n${samples.join('\n')}\n\n` : ''}${group ? '這是群裡' : '這是你跟星夢的私訊'}，最近的對話（舊到新，「你」是你自己）：\n${chat}\n\n你接下來要說的意思是：${gist}\n照上面那些真人隨口聊天的樣子，把這個意思打出來：意思照這句，事情不多也不少，一行一則，用繁體字，只寫要送出去的字。`
     const out = toTw((await say(prompt, 300)).replace(/^「|」$/g, '')).trim()

@@ -9,7 +9,7 @@ import { cleanName, looksOwner } from './paths.js'
 import { readJson, writeJson } from './home.js'
 import { BRIDGE_DIR, HOME_DIR } from './paths.js'
 import { addToProfile, PROFILE, profileBody, profileNames, profileSnippet, readProfile, slugPerson } from './profiles.js'
-import { toTw } from './tw.js'
+import { cnChar, toTw } from './tw.js'
 
 
 
@@ -20,9 +20,55 @@ const stamp = (t) => new Date(t).toLocaleString('sv-SE').slice(5, 16)
 
 const skip = (name) => !name || name === '星夢' || name === '你' || /^[（(]/.test(name)
 
-const ownerLabel = (name) => looksOwner(name.replace(/[\s\p{Cf}\u034f\ufe00-\ufe0f]/gu, '').replace(/[（(]不是本人[）)]$/u, ''))
+const ownerLabel = (name) => looksOwner(name.replace(/[\s\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu, '').replace(/[（(]不是本人[）)]$/u, ''))
 
 const peerName = (name) => !ownerLabel(cleanName(name)) && !ownerLabel(slugPerson(name))
+
+
+const folded = new Map()
+function fold(ch) {
+  let k = folded.get(ch)
+  if (k === undefined) {
+    let ready = true
+    k = [...ch.normalize('NFKD').replace(/[\p{Cf}\p{Cc}\p{Default_Ignorable_Code_Point}\u2800]/gu, '')].map((c) => { const cn = cnChar(c); if (cn == null) ready = false; return cn ?? c }).join('').toLowerCase()
+    if (ready) folded.set(ch, k)
+  }
+  return k
+}
+
+export function keyed(text) {
+  const src = String(text ?? ''), at = []
+  let s = ''
+  for (let i = 0; i < src.length;) {
+    const ch = String.fromCodePoint(src.codePointAt(i))
+    const k = /\s/u.test(ch) && !/\p{Cf}/u.test(ch) ? (s.endsWith(' ') ? '' : ' ') : fold(ch) 
+    for (let j = 0; j < k.length; j += 1) at.push(i)
+    s += k
+    i += ch.length
+  }
+  at.push(src.length)
+  return { s, at }
+}
+export const nameKey = (s) => keyed(s).s.trim()
+
+export const SELF_WHO = /^(?:你|我|自己|你自己|我自己)$/
+
+export function isSelfAlias(w) {
+  if (!/汀晚|晚晚/u.test(w)) return false
+  const plain = w.replace(/^(汀晚|晚晚)[（(][^）)]*[）)]$/u, '$1').replace(/[\p{P}\p{S}\s\ufe0f]/gu, '')
+  return /^(?:汀晚|晚晚|自己|你|我)+(?:本人)?$/u.test(plain)
+}
+
+const NAME_SEG = new Intl.Segmenter('zh', { granularity: 'word' })
+const NAME_CHAR = new Intl.Segmenter('zh', { granularity: 'grapheme' })
+
+function canMention(raw) {
+  const text = raw.replace(/[\s\p{Cf}\p{Cc}\p{Default_Ignorable_Code_Point}\u2800]/gu, '')
+  return /\p{L}/u.test(text) && NAME_CHAR.segment(text).containing(0).segment.length < text.length
+}
+
+const NAME_DECORATION = /[\p{S}\p{Extended_Pictographic}\s]/u
+const NAME_HEAD = new RegExp('^(?:【[^】]*】|' + NAME_DECORATION.source + ')*([\\p{L}\\p{M}\\p{N}]+)', 'u')
 
 export const uidOf = (v) => (/^(qq|dc|qqbot):[\w-]{1,64}$/.test(String(v ?? '')) ? String(v) : '')
 
@@ -55,6 +101,8 @@ export function createPeople({ facts = PEOPLE.facts, profiles = process.env.NODE
   const fileName = (name, uid = '') => cardNames(name, uid).find((n) => readProfile(profiles, n)) ?? ''
   
   const onePer = (list) => [...new Set(list.map((n) => namesOf(n)[0]))]
+  
+  const everyone = () => [...new Set([...Object.keys(data), ...profileNames(profiles), ...owner.keys()])].filter(peerName)
   const api = {
     
     hear({ name, uid = '', place = '', called = false, text = '', at = now() }) {
@@ -82,7 +130,7 @@ export function createPeople({ facts = PEOPLE.facts, profiles = process.env.NODE
       return other.length ? `（也叫過 ${other.join('、')}）` : ''
     },
     
-    view: (name, uid = '') => { const n = fileName(name, uid); return impression(uid) || (n ? profileSnippet(readProfile(profiles, n), PEOPLE.viewChars) : '') },
+    view: (name, uid = '', room) => { const n = fileName(name, uid); return impression(uid,room) || (n ? profileSnippet(readProfile(profiles, n), PEOPLE.viewChars) : '') },
     
     profile: (name, uid = '') => { const n = fileName(name, uid); return n ? profileBody(readProfile(profiles, n)) : '' },
     
@@ -92,8 +140,8 @@ export function createPeople({ facts = PEOPLE.facts, profiles = process.env.NODE
     
     setView(name, view) { if (view) api.note(name, '我的看法', view) },
     
-    card(name, uid = '') {
-      const ps = cardNames(name, uid).map((n) => data[n]).filter(Boolean), v = api.view(name, uid)
+    card(name, uid = '', room) {
+      const ps = cardNames(name, uid).map((n) => data[n]).filter(Boolean), v = api.view(name, uid, room)
       if (!ps.length && !v) return ''
       const bits = []
       if (ps.length) {
@@ -111,10 +159,92 @@ export function createPeople({ facts = PEOPLE.facts, profiles = process.env.NODE
     
     find(q) {
       if (!peerName(q)) return []
-      const all = [...new Set([...Object.keys(data), ...profileNames(profiles), ...owner.keys()])].filter(peerName)
+      const all = everyone()
       const k = toTw(String(q ?? ''))
       const exact = all.filter((n) => n === q || toTw(n) === k)
       return onePer(exact.length ? exact : all.filter((n) => k && toTw(n).includes(k)))
+    },
+    
+    named(q) {
+      const k = nameKey(q)
+      
+      return !!k && (Object.keys(accounts).some(u => nameKey(namesOf('', u)[0]) === k) ||
+        everyone().some(n => !owner.has(n) && nameKey(n) === k))
+    },
+    
+    
+    
+    only(q) {
+      
+      const want = nameKey(q), users = new Map(), shown = everyone().map(n => [n, nameKey(n)])
+      for (const [, k] of shown) if (k) users.set(k, new Set())
+      for (const [u, m] of Object.entries(accounts)) for (const n of Object.keys(m)) users.get(nameKey(n))?.add(u)
+      
+      const edge = '(?:(?<!\\w)|(?!\\w))', part = new RegExp(edge + want.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + edge)
+      
+      const baseName = (k) => {
+        
+        const head = NAME_HEAD.exec(k)
+        if (!head || head[1] === k) return ''
+        
+        let depth = 0
+        for (const ch of k.slice(head[0].length)) {
+          if (ch === '(') { depth++; continue }
+          if (depth) {
+            if (ch === ')') depth--
+            continue
+          }
+          if (ch === '/' || ch === '_') break
+          if (!NAME_DECORATION.test(ch)) return ''
+        }
+        return depth ? '' : head[1]
+      }
+      const all = [...users.keys()], bases = new Map(all.map(k => [k, baseName(k)]))
+      const direct = all.filter(k => want && (k === want || bases.get(k) === want))
+      const hit = direct.length ? direct : all.filter((k) => want && part.test(k))
+      const who = new Set(hit.flatMap((k) => (users.get(k).size ? [...users.get(k)] : [`名字 ${k}`])))
+      if (who.size !== 1) return null
+      const uid = uidOf([...who][0]), own = uid ? all.filter((k) => users.get(k).size === 1 && users.get(k).has(uid)) : hit
+      const name = uid ? namesOf('', uid)[0] : shown.find(([, k]) => k === hit[0])?.[0]
+      const current = nameKey(name)
+      const selected = new Set(own.filter(k => k === want || bases.get(k) === want || k === current))
+      const others = new Set(all.filter(k => !own.includes(k)).flatMap(k => [k, bases.get(k)]))
+      const candidates = new Set()
+      for (const [raw, k] of shown) {
+        if (!selected.has(k)) continue
+        if (canMention(raw)) candidates.add(k)
+        
+        const base = bases.get(k)
+        if (!base || SELF_WHO.test(base) || isSelfAlias(base) || looksOwner(base)) continue
+        
+        const { s, at } = keyed(raw)
+        const end = NAME_HEAD.exec(s)[0].length, start = end - base.length
+        if (at[start] !== at[start - 1] && at[end] !== at[end - 1] && canMention(raw.slice(at[start], at[end]))) candidates.add(base)
+      }
+      const names = [...candidates].filter(k => !others.has(k))
+      const longer = [...others].filter(k => names.some(n => k.includes(n)))
+      
+      
+      
+      const find = (text, skip = []) => {
+        const src = String(text ?? ''), { s, at } = keyed(src)
+        const spans = (list) => list.flatMap((n) => {
+          const out = []
+          for (let i = s.indexOf(n); i >= 0; i = s.indexOf(n, i + 1)) {
+            const j = i + n.length
+            if (at[i] !== at[i - 1] && at[j] !== at[j - 1]) out.push([at[i], at[j]]) 
+          }
+          return out
+        })
+        const hits = spans(names)
+        if (!hits.length) return []
+        const cuts = new Set([src.length, ...[...NAME_SEG.segment(s)].map((w) => at[w.index])]), taken = spans(longer)
+        return hits.filter(([from, to]) => cuts.has(from) && cuts.has(to) && canMention(src.slice(from, to))
+          && !taken.some(([a, b]) => a <= from && to <= b && b - a > to - from)
+          && !skip.some(([a, b]) => from < b && a < to)).sort((p, q) => p[0] - q[0])
+      }
+      return { name, uid, names, find, about: (text) => find(text).length > 0,
+        is: (speaker, u) => (uid && uidOf(u) ? uidOf(u) === uid : own.includes(nameKey(speaker))) }
     },
     
     known(top = 10) { return onePer([...profileNames(profiles).filter(peerName), ...Object.keys(data).filter(peerName).sort((a, b) => data[b].n - data[a].n).slice(0, top)]) },
@@ -130,20 +260,26 @@ export function createPeople({ facts = PEOPLE.facts, profiles = process.env.NODE
 
 
 export function peopleFact(people, lines, shown = new Map(), t = Date.now()) {
-  const names = [], uids = new Map()
+  const names = [], uids = new Map(), rooms = new Map()
   
   const shared = new Set()
   for (const l of lines) {
     const n = String(l.speaker ?? ''), uid = uidOf(l.uid)
-    if (uids.has(n) && uids.get(n) !== uid) shared.add(n)
+    if (uids.has(n) && (uids.get(n) !== uid || rooms.get(n)!==l.room)) shared.add(n)
+    rooms.set(n,l.room)
     uids.set(n, uid)
   }
   for (const l of lines) {
     const n = String(l.speaker ?? '')
     if (skip(n) || shared.has(n) || names.includes(n)) continue
-    if (l.called || (people.view(n, l.uid) && (!shown.has(n) || t - shown.get(n) > PEOPLE.againMs))) names.push(n)
+    const key = l.room ? JSON.stringify([l.room, l.uid, n]) : n
+    if (l.called || (people.view(n, l.uid, l.room) && (!shown.has(key) || t - shown.get(key) > PEOPLE.againMs))) names.push(n)
   }
-  const cards = names.slice(0, PEOPLE.max).map((n) => { shown.set(n, t); return people.card(n, uids.get(n)) }).filter(Boolean)
+  const cards = names.slice(0, PEOPLE.max).map((n) => {
+    const uid = uids.get(n), room = rooms.get(n)
+    shown.set(room ? JSON.stringify([room, uid, n]) : n, t)
+    return people.card(n, uid, room)
+  }).filter(Boolean)
   return cards.length ? `（這批說話的人：\n${cards.join('\n')}）` : ''
 }
 

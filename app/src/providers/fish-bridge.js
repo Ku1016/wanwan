@@ -1,5 +1,6 @@
 
 import fs from 'node:fs';
+import { callsWan, withoutMediaNames } from '../../dsh-bridge/lib/group-focus.js';
 import path from 'node:path';
 import { BRIDGE_DIR, isRoom, looksOwner } from '../../dsh-bridge/lib/paths.js';
 
@@ -123,14 +124,10 @@ export function callNames(v = process.env.QQ_NAMES) {
 export const PAIR_NAMES = ['夜晚'];
 
 
-
-export function callsHer(text, names = callNames()) {
-  
-  
-  const t = String(text ?? '').replace(/\[(?:檔案|表情包)[^\]]*\]/g, '');
-  if ([...names, ...PAIR_NAMES].some((n) => n && t.includes(n))) return true;
-  const core = t.replace(/（[^）]*）/g, '').replace(/[\s,，。.!！?？~～…、:：]/g, '');
-  return /^(我說|我说|我叫|叫你|喂|欸|誒|诶|哎)?晚(啊|呀|欸|誒|诶|嘛|呢|喔|哦|啦)*$/.test(core);
+export function callsHer(text, names = callNames(), directed = false) {
+  const t = withoutMediaNames(text, '');
+  if ([...names, ...PAIR_NAMES].some((n) => n && n !== '晚' && t.includes(n))) return true;
+  return !directed && callsWan(text);
 }
 
 
@@ -140,12 +137,37 @@ export function callsHer(text, names = callNames()) {
 export const notOwner = (name) => (looksOwner(name) ? '星夢（不是本人）' : name);
 
 
+export function trimAuthored(text, authored) {
+  const trimmed = text.trim();
+  if (authored) {
+    const offset = text.length - text.trimStart().length;
+    let n = 0;
+    for (const [a,b] of authored) {
+      const start = Math.max(0,a-offset), end = Math.min(trimmed.length,b-offset);
+      if (start < end) authored[n++] = [start,end];
+    }
+    authored.length = n;
+  }
+  return trimmed;
+}
+
+
+export function discordGroupSource(content, selfId, repliedUserId) {
+  const text = String(content ?? '');
+  const body = text.replace(/^\s*>>>[\s\S]*/m, '').replace(/^\s*>.*$/gm, '')
+    .replace(/「[^」]*」|『[^』]*』|“[^”]*”|"[^"]*"/gu, '');
+  const mentionedOther = Boolean(repliedUserId && repliedUserId !== selfId) ||
+    [...body.matchAll(/<@!?(\d+)>/g)].some(m => m[1] !== selfId);
+  return { sourceText: text.replace(/<@!?\d+>/g, ' '), mentionedOther };
+}
+
+
 export function fishBody(msg, ownerId) {
-  if (msg.isDM && msg.authorId === ownerId) return { text: msg.text, scene: 'private', ...(msg.images?.length ? { images: msg.images } : {}) }; 
+  if (msg.isDM && msg.authorId === ownerId) return { text: msg.text, ...(msg.unconfirmed && {unconfirmed:true}), scene: 'private', ...(msg.images?.length ? { images: msg.images } : {}) }; 
   if (msg.isDM) return { text: msg.text, scene: 'private', guest: true, room: 'channel', channel: `discord:${msg.authorId}`, speaker: notOwner(msg.authorName), title: `Discord ${msg.authorName}` };
   
   
-  return { text: msg.text, scene: 'group', channel: `discord-group:${msg.channelId}`, speaker: msg.authorId === ownerId ? '星夢' : notOwner(msg.authorName), title: 'Discord 群組', ...(/^\d+$/.test(String(msg.channelId)) ? { room: `dc:${msg.channelId}` } : {}), ...(msg.place ? { place: msg.place } : {}), ...(msg.messageId ? { messageId: msg.messageId } : {}), called: Boolean(msg.calledMe), ...(msg.images?.length ? { images: msg.images } : {}), ...(ownerId && msg.authorId === ownerId ? { owner: true } : {}), ...(msg.authorId ? { uid: `dc:${msg.authorId}` } : {}) }; 
+  return { text: msg.text, scene: 'group', ...(msg.unconfirmed && {unconfirmed:true}), ...(Array.isArray(msg.authored) && { authored: msg.authored }), ...(msg.wanDirected && { wanDirected:true }), ...(msg.wanSingle && { wanSingle:true }), channel: `discord-group:${msg.channelId}`, speaker: msg.authorId === ownerId ? '星夢' : notOwner(msg.authorName), title: 'Discord 群組', ...(/^\d+$/.test(String(msg.channelId)) ? { room: `dc:${msg.channelId}` } : {}), ...(msg.place ? { place: msg.place } : {}), ...(msg.messageId ? { messageId: msg.messageId } : {}), called: Boolean(msg.calledMe), ...(msg.mentionedOther === true && { mentionedOther: true }), ...(msg.images?.length ? { images: msg.images } : {}), ...(ownerId && msg.authorId === ownerId ? { owner: true } : {}), ...(msg.authorId ? { uid: `dc:${msg.authorId}` } : {}) }; 
 }
 
 

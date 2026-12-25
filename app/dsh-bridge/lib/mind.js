@@ -1913,7 +1913,7 @@ function gameAsk(send, limitMs, use) {
 
 const workbenchBrain = brain
 
-export function createMind({ gamePlanMs = 0, allowedTool = null, ownerImpression = null, dailyChat = false, lastVia = () => '', publicOnly = false, wordOnce = () => false, groupSongs = () => null, conversations = null, pastCheck = null, ownerLine = null, originLine = null, groupAudience = null, echoes = null, replyLinks = null, moodObserver = null, selectSamples = null, restState = null, songState = null, mediaStatus = null, resume = null, dir = HOME_DIR, talkFile = TALK_FILE, actsFile = ACTS_FILE, eventsFile = EVENTS_FILE, contextFile = '' /* 公開版省略內部註記 */, openingFile = OPENING_FILE, memFile = MEMORIES_FILE, tools = () => [], helper = null, onLate = () => {}, lateTo = () => null, onAct = () => {}, mood = () => '', clock = () => '', chatNote = () => '', guide = () => '', toolOn = (name) => isOn(`tool:${name}`), afterTool = async () => '', beforeEnd = () => '', claim = async () => '', planner = () => false, reuseDraft = true, tidy = null /* 公開版省略內部註記 */, think = TEXT_THINK, audience = '', heardOf = (text, kind) => (kind === 'user' ? text.split('\n\n（')[0] : ''), spoke = null /* 公開版省略內部註記 */, gate = NO_GATE, history = null, chatKind = (kind) => kind === 'user', layered = () => false, speakFrame = null, arch = () => '' /* 公開版省略內部註記 */, fast = () => isOn('mech:fast') /* 公開版省略內部註記 */,chatLines = null /* 公開版省略內部註記 */, maiFrame = null /* 公開版省略內部註記 */, memory = null /* 公開版省略內部註記 */, pending = null /* 公開版省略內部註記 */, memeBoard = null /* 公開版省略內部註記 */, callback = null /* 公開版省略內部註記 */, handExtra = () => [] /* 公開版省略內部註記 */,acting = () => false,script = () => true /* 公開版省略內部註記 */, draftSay = () => true /* 公開版省略內部註記 */, stock = () => isOn('mech:stock') /* 公開版省略內部註記 */, echoAgain = () => !isOn('mech:echoasis') /* 公開版省略內部註記 */, noCopy = () => isOn('mech:nocopy') /* 公開版省略內部註記 */,
+export function createMind({ gamePlanMs = 0, allowedTool = null, ownerImpression = null, dailyChat = false, lastVia = () => '', publicOnly = false, wordOnce = () => false, groupSongs = () => null, conversations = null, pastCheck = null, ownerLine = null, originLine = null, groupAudience = null, echoes = null, replyLinks = null, moodObserver = null, selectSamples = null, restState = null, songState = null, unsentSong = null, mediaStatus = null, resume = null, dir = HOME_DIR, talkFile = TALK_FILE, actsFile = ACTS_FILE, eventsFile = EVENTS_FILE, contextFile = '' /* 公開版省略內部註記 */, openingFile = OPENING_FILE, memFile = MEMORIES_FILE, tools = () => [], helper = null, onLate = () => {}, lateTo = () => null, onAct = () => {}, mood = () => '', clock = () => '', chatNote = () => '', guide = () => '', toolOn = (name) => isOn(`tool:${name}`), afterTool = async () => '', beforeEnd = () => '', claim = async () => '', planner = () => false, reuseDraft = true, tidy = null /* 公開版省略內部註記 */, think = TEXT_THINK, audience = '', heardOf = (text, kind) => (kind === 'user' ? text.split('\n\n（')[0] : ''), spoke = null /* 公開版省略內部註記 */, gate = NO_GATE, history = null, chatKind = (kind) => kind === 'user', layered = () => false, speakFrame = null, arch = () => '' /* 公開版省略內部註記 */, fast = () => isOn('mech:fast') /* 公開版省略內部註記 */,chatLines = null /* 公開版省略內部註記 */, maiFrame = null /* 公開版省略內部註記 */, memory = null /* 公開版省略內部註記 */, pending = null /* 公開版省略內部註記 */, memeBoard = null /* 公開版省略內部註記 */, callback = null /* 公開版省略內部註記 */, handExtra = () => [] /* 公開版省略內部註記 */,acting = () => false,script = () => true /* 公開版省略內部註記 */, draftSay = () => true /* 公開版省略內部註記 */, stock = () => isOn('mech:stock') /* 公開版省略內部註記 */, echoAgain = () => !isOn('mech:echoasis') /* 公開版省略內部註記 */, noCopy = () => isOn('mech:nocopy') /* 公開版省略內部註記 */,
   turnAsk = ask => ask, quoteCheck = null, resolveBrain: brain = workbenchBrain, mindRounds = () => setting('mindRounds'),
   ownerEvent = null, eventStats = null, 
   ownerRecent = null, 
@@ -2050,7 +2050,31 @@ export function createMind({ gamePlanMs = 0, allowedTool = null, ownerImpression
     const text = !audience && kind === 'user' && current?.casual && !current.shared && !publicOnly ? ownerImpression?.() : ''
     return text ? '\n\n（你先前對星夢的認識）' + text : ''
   }
+  const selectStyle=arguments[0]?.selectStyle
   const boardGiven = pending
+  const episodeSource = arguments[0]?.episode
+  const selfSource = arguments[0]?.selfEvidence
+  
+  function selfEvidence(request) {
+    const turn=current, room=request.room
+    const allowed=()=>audience && turn===current && current?.casual && !current.shared && !current.spoken &&
+      !publicOnly && !current.inbox.length && !current.pics.length && room===lessonPlace()
+    if (!selfSource || !allowed() || request.visible.length>24000) return
+    const source=selfSource(request)
+    if (request.manual && source?.mentions) return {...source,valid:(at,pass)=>allowed() && source.valid(at,pass)}
+    if (source?.text && source.text.length<=100) return {...source,valid:pass=>allowed() && source.valid(pass)}
+  }
+  
+  function episode(kind,said,visible) {
+    const lead=current?.lead ?? current?.arrival
+    if (!audience && (lead?.plain!==true || lead.inVoice)) return ''
+    if (!episodeSource || !current?.casual || current.shared || current.spoken || publicOnly ||
+        (!audience && kind!=='user') || current.inbox?.length || current.pics?.length || visible.length>24000) return ''
+    try {
+      const fact=episodeSource({said,visible,eventKey:lead?.eventKey})
+      return typeof fact==='string' && fact.length<=100 && !visible.includes(fact) ? fact : ''
+    } catch { return '' }
+  }
   const toolFacts = arguments[0]?.toolFacts ?? (() => isOn('mech:toolfacts'))
   
   const publicAct = a => {
@@ -2241,6 +2265,7 @@ export function createMind({ gamePlanMs = 0, allowedTool = null, ownerImpression
       (name === 'read_web_page' && args.from == null) 
     
     const videoSearch = name === 'bili' && args.action === 'search'
+    const findsVideo = videoSearch || name === 'web_search' || name === 'news' 
     
     
     const videosOnly = Boolean(name === 'web_search' && groupRoom && songLookup)
@@ -2294,8 +2319,8 @@ export function createMind({ gamePlanMs = 0, allowedTool = null, ownerImpression
           ...(privateMai && name === 'wiki_open' && { wikiOwner: current?.wikiOwner, ownFile: conversations?.ownFile, onSource: () => { current.wikiRead = true; guard = () => false } }),
           owner: Boolean(current?.owner), brain: brain().name })
         alive(sid)
-        if (privateMai && (videoSearch || name === 'web_search') && out?.ok && Array.isArray(out.bvids)) sources.found(sid, out.bvids)
-        if (songs && (videoSearch || name === 'web_search') && out?.ok && groupRoom === lessonPlace()) {
+        if (privateMai && findsVideo && out?.ok && Array.isArray(out.bvids)) sources.found(sid, out.bvids)
+        if (songs && findsVideo && out?.ok && groupRoom === lessonPlace()) {
           const ids = (out.bvids ?? []).filter(id => /^BV[0-9A-Za-z]{10}$/.test(id))
           for (const yt of out.youtube ?? []) if (/^[\w-]{11}$/.test(yt)) ids.push('yt:' + yt)
           songs.found(groupRoom, ids)
@@ -2407,6 +2432,10 @@ export function createMind({ gamePlanMs = 0, allowedTool = null, ownerImpression
       const messages = [{ role: 'system', content: withTools() }, ...past, { role: 'user', content: decorate(text, true, kind === 'user', !layers, !acts || script()) + impressionLine(kind) + (current.casual ? `\n\n${DAILY_CHAT}` : '') }]
       
       await look(text).then((pics) => { if (pics.length) messages.at(-1).pics = pics }, () => {})
+      if (!messages.at(-1).pics && episodeSource) {
+        const fact=episode(kind,current.heard,past.map(m=>m.content).join('\n')+'\n'+messages.at(-1).content)
+        if (fact) messages.at(-1).content+='\n\n'+fact
+      }
       alive(sid)
       let chatting = chatKind(kind) 
       const used = [] 
@@ -2816,6 +2845,7 @@ export function createMind({ gamePlanMs = 0, allowedTool = null, ownerImpression
             const facts = { note: said, thought: voice, results: used.map((u) => ({ name: u.name, text: u.text })), sent: sentBy(used), at: clockStamp(new Date(now())) }
             try { got = await speakFrame({ ...facts, heard: chatting ? current.heard : '' }) } catch (err) { log('第二層沒組成，照舊：', String(err?.message ?? err).slice(0, 120)) }
             alive(sid)
+            if (got && selectStyle) got=selectStyle(got)
             if (got) {
               
               
@@ -2987,9 +3017,10 @@ export function createMind({ gamePlanMs = 0, allowedTool = null, ownerImpression
         ownerLine, originLine, groupAudience, echoes, replyLinks, callback, resume, conversations, pastCheck, wordOnce: wordOnce(),
         ownerRecent, ownerEvent, eventStats, replyLines,
         restState, takeRestTopic, onRestTalk: () => { lastRestTalk = { sid, at: now() } },
-        songState, mediaStatus, currentRoom: lessonPlace, takeSongTopic, onSongTalk: () => { lastSongTalk = { sid, at: now() } },
+        selfEvidence: selfSource && selfEvidence,
+        songState, unsentSong, mediaStatus, currentRoom: lessonPlace, takeSongTopic, onSongTalk: () => { lastSongTalk = { sid, at: now() } },
         runTool: (call, used, songLookup, onDuplicate) => runTool(sid, call, byName, used, !audience, groupRoom, songLookup, onDuplicate), model: brainModel, brains: brainsFact(), pics, see: look /* 公開版省略內部註記 */, inbox: current.inbox,
-        heardOf: (t) => { const h = heardOf(t, 'user'); if (!audience) sources.hear(sid, h); return h } /* 公開版省略內部註記 */, pending, memeBoard, toolPics: current.pics /* 公開版省略內部註記 */,
+        heardOf: (t) => { const h = heardOf(t, 'user'); if (!audience) sources.hear(sid, h); return h } /* 公開版省略內部註記 */, pending, episode, selectStyle, memeBoard, toolPics: current.pics /* 公開版省略內部註記 */,
         hand: (group, names) => { const kind = group ? 'group' : 'private'; return handFor(kind, names, { file: actsFile, take: MAI_COMMON[kind].length, fallback: MAI_COMMON[kind], now: now() }) }, /* 公開版省略內部註記 */
         handExtra: playingMc ? (...args) => [...(handExtra(...args) ?? []), 'mc'] : handExtra,
         
@@ -3070,9 +3101,9 @@ export function createMind({ gamePlanMs = 0, allowedTool = null, ownerImpression
       } } }
     },
     
-    async prompt({ sessionId, mode, content, requestId, via, heardAt, plain, inVoice, recentPhoto, account } = {}) {
+    async prompt({ sessionId, mode, content, requestId, via, heardAt, plain, inVoice, recentPhoto, account, eventKey } = {}) {
       const text = textOf(content)
-      const arrival = !audience && requestId && via && Number.isFinite(heardAt) ? { requestId, via, ...qqAccount(via,account), heardAt, ...(inVoice && { inVoice:true }), plain: plain === true && !text.startsWith(VOICE_HEAD) } : undefined
+      const arrival = !audience && requestId && via && Number.isFinite(heardAt) ? { requestId, via, ...qqAccount(via,account), heardAt, ...(eventKey && {eventKey}), ...(inVoice && { inVoice:true }), plain: plain === true && !text.startsWith(VOICE_HEAD) } : undefined
       const photo = !audience && arrival?.via==='qq' && !inVoice && !text.startsWith(VOICE_HEAD) && recentPhoto
       if (mode === 'steer') {
         if (!current || current.sid !== sessionId) throw new Error('她沒在說話，不能插話')

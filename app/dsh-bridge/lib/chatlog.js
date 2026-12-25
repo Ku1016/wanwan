@@ -8,7 +8,9 @@ import path from 'node:path'
 import { clockStamp, ownerThread, OWNER_THREAD } from './home.js'
 import { dayHours, joinTerms, NIGHT_TAIL, rankTalk, talkAbout, termScore, termsOf, timeRecall, timeSpan, timeText, topicScores, topicTerms, WHEN_WHERE } from './recall.js'
 import { toTw } from './tw.js'
-import { askReranker, cardFixes, GROUP_DOC, hitExcerpt, queryTerms, sift, talkFlat, TIME_WORDS, windowOf } from './recall.js' 
+import { quoteText } from './paths.js'
+import { isSelfAlias, nameKey, SELF_WHO } from './people.js'
+import { askReranker, cardFixes, answerQuotes, attributionTerm, compactName, namedByMe, disputeCues, disputeDetails, GROUP_DOC, hitExcerpt, queryDate, queryTerms, sift, talkFlat, TIME_WORDS, windowOf } from './recall.js' 
 
 let DatabaseSync = null
 try { ({ DatabaseSync } = await import('node:sqlite')) } catch { /* 公開版省略內部註記 */ }
@@ -21,12 +23,12 @@ const NOTE = /^[（(]/
 
 
 
-function withChatDb(file, fn, write = false) {
+function withChatDb(file, fn, write = false, timeout = 500) {
   if (!DatabaseSync || !file || (!write && !fs.existsSync(file))) return null
   let db = null
   try {
     if (write) fs.mkdirSync(path.dirname(file), { recursive: true })
-    db = new DatabaseSync(file, write ? {} : { readOnly: true, timeout: 500 })
+    db = new DatabaseSync(file, write ? {} : { readOnly: true, timeout })
     if (write) db.exec('CREATE TABLE IF NOT EXISTS chat (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, place TEXT NOT NULL, speaker TEXT NOT NULL, text TEXT NOT NULL, mine INTEGER NOT NULL DEFAULT 0, speaker_tw TEXT NOT NULL, text_tw TEXT NOT NULL, UNIQUE(place, at, speaker)); CREATE INDEX IF NOT EXISTS chat_at ON chat(at)')
     return fn(db)
   } catch { return null } finally { try { db?.close() } catch { /* 公開版省略內部註記 */ } }
@@ -50,19 +52,25 @@ export function keepChat(dbFile, rows, now = Date.now(), { all = false } = {}) {
         db.exec("ALTER TABLE chat ADD COLUMN room TEXT NOT NULL DEFAULT ''; CREATE INDEX IF NOT EXISTS chat_place_room ON chat(place,room)")
       }
       
-      if (!db.prepare('PRAGMA table_info(chat)').all().some(c => c.name === 'owner')) {
+      const columns = db.prepare('PRAGMA table_info(chat)').all().map(c => c.name)
+      if (!columns.includes('owner')) {
         db.exec('ALTER TABLE chat ADD COLUMN owner INTEGER NOT NULL DEFAULT 0')
       }
+      
+      if (!columns.includes('bot')) db.exec('ALTER TABLE chat ADD COLUMN bot INTEGER NOT NULL DEFAULT 0')
+      const markBot = db.prepare("UPDATE chat SET bot=1 WHERE place=? AND at=? AND speaker=? AND text=? AND (room=? OR room='') AND mine=0 AND bot=0")
       const fill = migrate && db.prepare("UPDATE chat SET room=? WHERE place=? AND at=? AND speaker=? AND room='' AND text=?")
-      const put = db.prepare('INSERT OR IGNORE INTO chat (at, place, speaker, text, mine, speaker_tw, text_tw, room, owner) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      const put = db.prepare('INSERT OR IGNORE INTO chat (at, place, speaker, text, mine, speaker_tw, text_tw, room, owner, bot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       for (const r of rows ?? []) {
         const at = typeof r.at === 'number' ? r.at : Date.parse(r.at), speaker = String(r.speaker ?? '').trim(), text = String(r.text ?? '').trim()
         if (!Number.isFinite(at) || now - at > CHAT.keepDays * DAY_MS || !speaker || !text || NOTE.test(speaker)) continue
         const place = String(r.place ?? ''), room = String(r.room ?? '')
         if (fill && room) fill.run(room,place,at,speaker,text)
+        const bot = !r.mine && r.bot
+        if (bot) markBot.run(place,at,speaker,text,room)
         if (at < since) continue
         const owner = r.owner === true && !r.mine && !r.quotedAccount
-        n += Number(put.run(at, place, speaker, text, r.mine ? 1 : 0, toTw(speaker), toTw(text), room, owner ? 1 : 0).changes ?? 0)
+        n += Number(put.run(at, place, speaker, text, r.mine ? 1 : 0, toTw(speaker), toTw(text), room, owner ? 1 : 0, bot ? 1 : 0).changes ?? 0)
       }
       db.prepare('DELETE FROM chat WHERE at < ?').run(now - CHAT.keepDays * DAY_MS)
       db.exec('COMMIT')
@@ -86,12 +94,20 @@ function dayRange(date, now = Date.now()) {
 
 
 
-const SELF_WHO = /^(?:你|我|自己|你自己|我自己)$/
-export function whoWhere(who) {
+
+function isHer(original, member) {
+  
+  const w = nameKey(original)
+  if (SELF_WHO.test(w)) return true
+  if (!member) return w.includes('汀晚') && /^(?:汀晚|晚晚|自己|[你我\s()（）、,，/／])+$/u.test(w)
+  return isSelfAlias(w) && !member(original)
+}
+
+export function whoWhere(who, member) {
   const w = toTw(String(who ?? '').trim())
   if (!w) return null
-  if (w.includes('汀晚') || SELF_WHO.test(w)) return { sql: 'mine = 1', args: [] }
-  if (w === '晚晚') return { sql: '(mine = 1 OR speaker_tw LIKE ?)', args: ['%晚晚%'] }
+  if (isHer(w, member)) return { sql: 'mine = 1', args: [] }
+  if (!member && nameKey(w) === '晚晚') return { sql: '(mine = 1 OR speaker_tw LIKE ?)', args: ['%晚晚%'] }
   return { sql: 'speaker_tw LIKE ?', args: [`%${w}%`] }
 }
 
@@ -228,7 +244,7 @@ export function chatCount(dbFile, room, places, word, cap) {
 
 export function rankChat(dbFile, { who = '', date = '', query = '', place = '', limit = 15, owner = false, before = 0 } = {}, now = Date.now()) {
   const name = toTw(String(who ?? '').trim()).toLowerCase()
-  const cut = SELF_WHO.test(name) ? '' : name 
+  const cut = SELF_WHO.test(nameKey(name)) ? '' : name 
   const terms = termsOf(query).filter((t) => !cut || !(t.w.includes(cut) || cut.includes(t.w)))
   const latest = () => { const f = searchChat(dbFile, { who, date, place, limit }, now); return f ? { ...f, ranked: false } : f }
   if (!terms.length) return owner ? { total: 0, rows: [], ranked: true } : latest()
@@ -258,9 +274,9 @@ export function rankChat(dbFile, { who = '', date = '', query = '', place = '', 
 export const RECALL_CHAT = { scan: 20000 }
 
 
-export function lookupGroup(dbFile, query, who) {
+export function lookupGroup(dbFile, query, who, member) {
   const name = toTw(who).toLowerCase()
-  const speaker = SELF_WHO.test(name) || /汀晚|^晚晚$/.test(name) ? '' : name
+  const speaker = isHer(name, member) || (!member && nameKey(name) === '晚晚') ? '' : name
   const plain = { query, place: '', speaker }
   if (!/群|・/.test(query)) return plain
   const places = withChatDb(dbFile, db => db.prepare('SELECT DISTINCT place FROM chat').all()) ?? []
@@ -303,6 +319,19 @@ function chatRooms(db, lookup) {
 }
 
 
+function recentPairs(db, lookup, { column, identify, known }) {
+  const check = db.prepare('PRAGMA table_info(chat)').all().some(c => c.name === 'bot') &&
+    db.prepare(`SELECT ${column},place FROM chat WHERE place=? AND at=? AND speaker=? AND text=? AND mine=0 AND bot=1`)
+  return lookup.pairs.filter(p => {
+    
+    if (lookup.onlyRoom && (p.estimated || p.inferredPlaces?.length)) return false
+    if (p.inferredPlaces?.some(place => known.get(place) !== p.room)) return false
+    const saved = check && check.get(p.place ?? '', p.at, String(p.speaker ?? '').trim(), String(p.text ?? '').trim())
+    return !saved || identify(saved).room !== p.room
+  })
+}
+
+
 const sameHeard = (text, heard) => [talkFlat, flatChat].some(flat => flat(text).slice(0, GROUP_DOC.chars) === heard)
 
 
@@ -330,6 +359,27 @@ function datedSpeaker(file, query, lookup) {
 }
 
 
+const rowKey = r => JSON.stringify([r.room || '',r.place,r.at,r.speaker])
+
+function byQuestions(pairs) {
+  const out = new Map()
+  for (const p of pairs) {
+    const key = rowKey(p), first = out.get(key)
+    out.set(key, first ? {...first, reply:first.reply+' / '+p.reply, timesAt:[...first.timesAt,...p.timesAt]} : p)
+  }
+  return out
+}
+
+
+
+
+function recentTalks({ friend, selfRoom, pairs = [] }, earlier = []) {
+  const his = p => p.reply && p.room === selfRoom && friend.is(p.speaker,p.uid), all = byQuestions(pairs.filter(his))
+  for (const p of earlier) if (his(p) && !all.has(rowKey(p))) all.set(rowKey(p),p)
+  return [...all.values()].sort((a,b) => b.at-a.at)
+}
+
+
 function checkedPairs(db, lookup, who, win, inWin, near, { column, identify }) {
   const pairs = [], refs = new Map()
   for (const { r, ref } of near) {
@@ -344,7 +394,12 @@ function checkedPairs(db, lookup, who, win, inWin, near, { column, identify }) {
       if (!refs.has(k) && (!lookup.aliases || lookup.aliases.includes(x.place) || lookup.place===x.place)) refs.set(k,x)
     }
   }
-  const read = db.prepare(`SELECT at,place,speaker,text,mine,${column} FROM chat WHERE place=? AND at BETWEEN ? AND ? ORDER BY at DESC`)
+  
+  const bot = db.prepare('PRAGMA table_info(chat)').all().some(c => c.name === 'bot') ? 'bot' : '0 AS bot'
+  const bots = new Set((lookup.rows ?? []).filter(r => r.bot && !r.mine).map(r => rowKey(identify({
+    ...r, at:typeof r.at === 'number' ? r.at : Date.parse(r.at), speaker:String(r.speaker ?? '').trim()
+  }))))
+  const read = db.prepare(`SELECT at,place,speaker,text,mine,${column},${bot} FROM chat WHERE place=? AND at BETWEEN ? AND ? ORDER BY at DESC`)
   const next = db.prepare(`SELECT at,place,mine,text,${column} FROM chat WHERE place=? AND at>? ORDER BY at LIMIT 10`)
   const direct = new Set(lookup.pairs?.flatMap(p => p.timesAt.map(at=>answerKey(p,at))))
   for (const x of refs.values()) {
@@ -371,6 +426,7 @@ function checkedPairs(db, lookup, who, win, inWin, near, { column, identify }) {
     if (reply !== x.reply && old !== x.reply) continue
     const matches = list.filter(r => !r.mine && r.room===a.room && r.at<a.at && inWin(r) && r.speaker===x.speaker && sameHeard(r.text,x.heard))
     const q = matches.length===1 && matches[0]
+    if (q && (q.bot || bots.has(rowKey(q)))) continue
     if (!q || /^(?:有人|undefined|null)?$/.test(q.speaker) || q.text.startsWith('（語音頻道') ||
       list.some(r => r.room===a.room && r.at>q.at && !r.mine && /@你|^（回覆 你那則/.test(r.text)) ||
       lookup.rows?.some(r => r.mine && (!r.room || r.room===a.room) && r.place===a.place && Date.parse(r.at)===a.at && (r.replyNo || r.re?.no))) {
@@ -378,6 +434,139 @@ function checkedPairs(db, lookup, who, win, inWin, near, { column, identify }) {
     } else pairs.push({ ...q, reply, replyAt:a.at, timesAt, estimated:true })
   }
   return pairs
+}
+
+
+const numeral=/[\d〇零一二三四五六七八九十百千萬億兆兩壹貳參肆伍陸柒捌玖拾佰仟]/u
+
+function nameFragment(term) {
+  if (numeral.test(term[0]) && /個|月|點|時|分|秒|週|星期|禮拜/u.test(term)) return false
+  return !/^(?:這個|那個|什麼|你說|他說|她說|聽說|假設|第|某|星期|禮拜|週|今天|昨天|明天|前天|早上|上午|下午|晚上|凌晨|半夜)/u.test(term) &&
+    !/(?:時候|時間|名字|名稱|東西|事情|問題)$/u.test(term) &&
+    [...term].some(c=>!numeral.test(c) && !COMMON.has(c) && !'年月日號週天時分秒刻點幾'.includes(c))
+}
+
+
+function selfCues(query) {
+  query=compactName(query)
+  const topics=topicTerms(query,300).map(t=>t.w), known=new Set(topics), extra=new Set()
+  for (const [,part] of toTw(query).toLowerCase().replace(WHEN_WHERE,' ').matchAll(/(?=([\p{Script=Han}a-z0-9]{3}))/gu)) {
+    if (known.has(part) || known.has(part.slice(0,2)) || known.has(part.slice(1))) continue
+    if (nameFragment(part) && numeral.test(part)) extra.add(part)
+  }
+  
+  const ends=(words,head,tail)=>words.length>head+tail ? [...words.slice(0,head),...words.slice(-tail)] : words
+  const add=ends([...extra],3,3)
+  return [...add,...ends(topics,6,10-add.length)]
+}
+
+
+export function mentionsSelfName(words, term) {
+  if (!term) return false
+  words=compactName(words)
+  for (let i=words.indexOf(term); i>=0; i=words.indexOf(term,i+term.length)) {
+    const left=words.slice(0,i), right=words.slice(i+term.length)
+    if (left && !/(?:[^\p{L}\p{N}]|[的個是叫問說講查找跟和與或及]|關於|記得|提到|想到|冒出|叫做|名為|取名|知道)$/u.test(left)) continue
+    if (!right || /^(?:[^\p{L}\p{N}]|[是的叫有在會跟和與或及嗎呢呀啊吧誰哪怎]|什麼|為什麼|到底|究竟|這個|那個|以前|之前|何時|名字|當初|還記得)/u.test(right)) return true
+  }
+  return false
+}
+
+
+function selfTerm(text, query) {
+  const term=namedByMe(text)
+  if (!term || !nameFragment(term) || query!==undefined && !mentionsSelfName(query,term)) return ''
+  return topicTerms(term).length || numeral.test(term) && queryTerms(term).some(t=>t.w===term) ? term : ''
+}
+
+
+const followingCard=` UNION ALL
+  SELECT n.heard,1 FROM talk t JOIN talk n ON n.id=(
+    SELECT id FROM talk WHERE channel='group' AND place=t.place AND who=t.who AND at>t.at AND at<? ORDER BY at LIMIT 1
+  ) WHERE t.channel='group' AND t.place=? AND t.at=? AND t.who NOT IN ('','有人','undefined','null')
+    AND t.reply=? AND length(n.heard)<${GROUP_DOC.chars}
+    AND (n.heard NOT LIKE '（回覆 %' OR NOT EXISTS (
+      SELECT 1 FROM nearby WHERE mine=0 AND speaker=t.who AND at<n.at AND text LIKE '（回覆 %'
+    ))
+    AND EXISTS (SELECT 1 FROM chat INDEXED BY chat_at WHERE at=n.at AND room=? AND place=t.place AND mine=1)`
+
+
+const compactSql=field=>`replace(replace(replace(replace(${field},' ',''),char(9),''),char(160),''),char(12288),'')`
+
+
+const notChallenged=(cards,details)=>` AND NOT EXISTS (
+  WITH nearby AS MATERIALIZED (
+    SELECT id,at,speaker,mine,bot,text FROM (
+      SELECT id,at,room,speaker,mine,bot,text FROM chat INDEXED BY chat_at WHERE at>? AND at<? ORDER BY at,id LIMIT 96
+    ) WHERE room=?
+  ), replies(text,direct) AS (
+    SELECT text,id=(SELECT id FROM nearby LIMIT 1) FROM nearby WHERE mine=0 AND bot=0
+    ${cards ? followingCard : ''}
+  ), bodies AS MATERIALIZED (
+    SELECT CASE WHEN text LIKE '（回覆 %' THEN
+      CASE WHEN substr(text,1,instr(text,'」）')+1) IN (?,?) THEN substr(text,instr(text,'」）')+2) END
+      WHEN direct THEN text END AS body FROM replies
+  ), normalized AS MATERIALIZED (
+    SELECT replace(replace(replace(rtrim(lower(${compactSql('ltrim(body,char(10)||char(13))')}),'。！!'),'，',','),'：',','),':',',') AS words
+    FROM bodies WHERE body IS NOT NULL
+  ), addressed AS (
+    SELECT CASE WHEN words GLOB '[@＠]你*' THEN substr(words,3) ELSE words END AS msg FROM normalized
+  ), split AS MATERIALIZED (
+    SELECT substr(msg,1,instr(msg||',',',')-1) AS cue,
+      CASE WHEN instr(msg,',') THEN substr(msg,instr(msg,',')+1) END AS detail FROM addressed
+  ) SELECT 1 FROM split WHERE (${disputeCues.map(()=>'cue GLOB ?').join(' OR ')})
+    AND (detail IS NULL OR (detail NOT GLOB '*[^a-z0-9一-鿿]*' AND (${details.map(()=>'detail GLOB ?').join(' OR ')})))
+)`
+
+
+function stillStored(file,{id,room,mine,at,place,speaker,text},before,term) {
+  return Boolean(withChatDb(file,db=>{
+    const sql='SELECT 1 FROM chat WHERE id=? AND room=? AND mine=? AND at=? AND place=? AND speaker=? AND text=?'
+    const args=[id,room,mine,at,place,speaker,text]
+    if (before===undefined) return db.prepare(sql+' AND bot=0').get(...args)
+    const end=Math.min(before,at+GROUP_DOC.gapMs+1)
+    const cards=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='talk'").get()
+    args.push(at,end,room)
+    if (cards) args.push(end,place,at,talkFlat(text),room)
+    const details=disputeDetails(term)
+    return db.prepare(sql+notChallenged(cards,details)).get(...args,...answerQuotes(text),...disputeCues,...details)
+  },false,0))
+}
+
+
+function statements(file, rows, room, query, from, before, inWin) {
+  const words=toTw(query).toLowerCase()
+  const found=[]
+  for (const r of rows) {
+    if (r.mine!==1 || !r.id || !room || r.room!==room || !r.place || !r.text.includes('我') || r.at<from || r.at>=before || !inWin(r)) continue
+    const term=selfTerm(r.text,words)
+    if (!term) continue
+    const valid=()=>stillStored(file,r,before,term)
+    found.push({r, term, valid})
+  }
+  return found
+}
+
+
+export function selfStatement(file,{room,query,before,since=0,deadline}) {
+  if (!room || !query || !Number.isFinite(before) || performance.now()>=deadline) return
+  const win=windowOf(query,'',before)
+  if (!win && queryDate(query)) return
+  const from=Math.max(since,before-3*DAY_MS,win?.from ?? 0), stop=Math.min(before,win?.to ?? before)
+  const terms=selfCues(query)
+  if (!terms.length || from>=stop) return
+  const rows=withChatDb(file,db=>db.prepare(
+    'WITH recent AS (SELECT id,CASE WHEN mine=1 AND room=? THEN text_tw END AS own FROM chat INDEXED BY chat_at '+
+    'WHERE at>=? AND at<? ORDER BY at DESC,id DESC LIMIT 98304), '+
+    `local AS (SELECT id,CASE WHEN instr(own,'我') AND length(own)<=200 THEN lower(${compactSql('own')}) END AS words `+
+    'FROM recent WHERE own IS NOT NULL LIMIT 4096) '+
+    'SELECT chat.id,at,place,speaker,text,room,mine FROM local CROSS JOIN chat ON chat.id=local.id WHERE '+
+    terms.map(()=>'instr(words,?)').join(' OR ')+' LIMIT 96'
+  ).all(room,from,stop,...terms),false,0)
+  if (!rows?.length || performance.now()>=deadline) return
+  
+  const hits=statements(file,rows,room,query,from,before,r=>!win || win.has(r.at))
+  if (new Set(hits.map(h=>h.term)).size===1) return hits.find(h=>performance.now()<deadline && h.valid() && performance.now()<deadline)
 }
 
 
@@ -410,9 +599,106 @@ function ownCandidates(db, lookup, terms, now, inWin, { column, identify }) {
 const answerKey = (r,at=r.at) => JSON.stringify([r.room || '',r.place,at])
 
 
+function storedReply(file,room,times,answer) {
+  return withChatDb(file,db=>{
+    const read=db.prepare('SELECT text FROM chat WHERE room=? AND at=? AND mine=1')
+    const parts=[]
+    for (const at of times) {
+      const rows=read.all(room,at)
+      if (rows.length!==1) return false
+      parts.push(rows[0].text)
+    }
+    return quoteText(parts.join(' '))===quoteText(answer.replaceAll(' / ',' '))
+  },false,0)
+}
+
+
+function bindAnswers(file, found, origins, lookup, raw, before, query) {
+  const room=lookup.originRoom, words=toTw(query).toLowerCase()
+  const byTime=new Map(origins.map(o=>[o.r.at,{...o,positive:true}]))
+  const selected=new Set(found.flatMap(r=>r.timesAt ?? [r.replyAt ?? r.at]))
+  for (const r of raw) {
+    if (!r.mine || !selected.has(r.at)) continue
+    const term=attributionTerm(r.text)
+    if (term && mentionsSelfName(words,term)) byTime.set(r.at,{r,term,valid:()=>stillStored(file,r,before,term)})
+  }
+  const needsSource=text=>attributionTerm(text) || selfTerm(text)
+  return found.filter(row=>{
+    if (row.origin) return row.origin.valid()
+    if (row.room!==room) return true
+    
+    const quote=!row.mine && /^（回覆 你那則「([^」]+)」/u.exec(row.text)
+    if (quote && needsSource(quote[1])) return false
+    if (!row.reply && !row.mine) return true
+    const answer=row.reply ?? row.text
+    const times=row.timesAt ?? [row.replyAt ?? row.at]
+    const refs=times.map(at=>byTime.get(at)).filter(Boolean)
+    
+    if (!refs.length) {
+      if (needsSource(answer)) return false
+      return !row.reply && !row.timesAt || !lookup.rows?.some(r=>r.mine && r.room===room &&
+        times.includes(Date.parse(r.at)) && needsSource(r.text))
+    }
+    const valid=()=>refs.every(o=>o.valid()) && (times.length===1 ?
+      quoteText(answer)===quoteText(refs[0].r.text) : storedReply(file,room,times,answer))
+    if (!valid() || refs.some(o=>o.term!==refs[0].term)) return false
+    const claim={term:refs[0].term,at:Math.min(...times),valid}
+    if (refs.some(o=>o.positive)) row.origin=claim
+    else row.attribution=claim
+    return true
+  })
+}
+
+
+const askWho=['','這個名字'].flatMap(subject=>['','到底','究竟'].flatMap(adverb=>
+  ['誰','是誰'].map(who=>"'"+subject+adverb+who+"'"))).join(',')
+const askVerb=['取','起','編','命名','想出來'].flatMap(verb=>
+  ['','的','？','?','的？','的?'].map(end=>"'"+verb+end+"'")).join(',')
+
+const originalQuestion=linked=>`WITH questions AS (
+  SELECT id,at,room,place,speaker,text,mine,text_tw AS saved,
+    lower(${compactSql("CASE WHEN text_tw GLOB '[@＠]你[ \t\u00a0\u3000]*' THEN substr(text_tw,3) ELSE text_tw END")}) AS text_tw
+  FROM chat INDEXED BY chat_at WHERE at>=? AND at<? AND room=? AND mine=0 AND bot=0
+    AND speaker NOT IN ('','你','有人','群友','undefined','null') AND speaker NOT GLOB '（*）'
+    ${linked ? 'AND place=? AND speaker=? AND text=?' : ''}
+), named AS (
+  SELECT id,at,room,place,speaker,text,mine,saved,substr(text_tw,length(name)+1) AS tail
+  FROM questions CROSS JOIN (SELECT ? AS name) WHERE instr(text_tw,name)=1
+)
+SELECT id,at,room,place,speaker,text,mine,saved FROM named
+WHERE substr(tail,1,instr(tail,'誰')) IN (${askWho}) AND substr(tail,instr(tail,'誰')+1) IN (${askVerb}) LIMIT 2`
+
+
+function correctionFor(file, row, current, pairs, inWin) {
+  const at=row.replyAt ?? row.at
+  const old=attributionTerm(row.reply ?? row.text)
+  for (const later of current) {
+    const {term,valid}=later.origin
+    if (old!==term || later.at<=at || later.at-at>GROUP_DOC.gapMs ||
+        !/更正|說錯|抱歉|對不起|你只(?:有)?(?:提到|發了)/u.test(toTw(later.text))) continue
+    
+    const direct=time=>pairs.find(p=>p.room===row.room && !p.estimated && !p.inferredPlaces?.length && p.timesAt.includes(time))
+    const first=direct(at), next=direct(later.at)
+    if (first && next && (rowKey(first)!==rowKey(next) || first.uid!==next.uid || first.text!==next.text)) continue
+    
+    const linked=first && next
+    const args=linked ? [first.at,first.at+1,row.room,first.place,first.speaker,first.text.trim()] : [at+1,later.at,row.room]
+    const questions=withChatDb(file,db=>db.prepare(originalQuestion(linked)).all(...args,term),false,0)
+    if (questions?.length!==1) continue
+    const q=questions[0]
+    if (!inWin(q) || toTw(q.text)!==q.saved || next && (rowKey(q)!==rowKey(next) || q.text!==next.text.trim())) continue
+    return ()=>!later.origin.corrected && valid() && stillStored(file,q)
+  }
+}
+
+
 function selectChat(ranked, limit) {
   const kept = [], more = [], counts = new Map()
+  
+  const first=ranked.find(r=>r.origin && Number.isFinite(r.rr) && r.origin.valid())
+  if (first) kept.push(first)
   for (const row of ranked) {
+    if (row===first || first && row.reply && (row.timesAt ?? [row.replyAt]).some(t=>answerKey(row,t)===answerKey(first))) continue
     const key = row.questionKey
     if (key) {
       const n = counts.get(key) ?? 0
@@ -446,16 +732,25 @@ export async function recallChat(dbFile, { query = '', who = '', date = '', plac
   const win = windowOf(query.replace(/(?:\d{4}-)?\d{1,2}-\d{1,2}/g, ' '), date, now)
   const exact = !who && win && lookup && datedSpeaker(dbFile, query, lookup)
   const name = toTw(String(who || exact || '').trim()).toLowerCase()
-  const cut = SELF_WHO.test(name) ? '' : name 
-  const terms = exact ? [] : queryTerms(query).filter((t) => !cut || !(t.w.includes(cut) || cut.includes(t.w)))
-  const rooms = withChatDb(dbFile,db=>chatRooms(db,lookup))
+  const cut = SELF_WHO.test(nameKey(name)) ? '' : name 
+  let terms = exact ? [] : queryTerms(query).filter((t) => !cut || !(t.w.includes(cut) || cut.includes(t.w)))
+  
+  if (!terms.length && !exact && !cut && lookup?.originRoom && !lookup.self) {
+    const joined=compactName(query)
+    if (joined!==query && /^[\p{Script=Han}a-z0-9]{3,16}$/iu.test(joined)) terms=queryTerms(joined)
+  }
+  const rooms = withChatDb(dbFile, db => {
+    const info = chatRooms(db, lookup)
+    if (lookup?.pairs?.length) lookup.pairs = recentPairs(db, lookup, info)
+    return info
+  })
   if (!rooms) return null
   
   if (lookup?.onlyRoom && rooms.column !== 'room') return null
   const where = ['1 = 1'], args = []
   if (win) { where.push('at >= ? AND at < ?'); args.push(win.from, win.to) }
   if (exact) { where.push('speaker_tw = ? AND mine = 0'); args.push(exact) }
-  else if (name) { const byWho = whoWhere(who); where.push(byWho.sql); args.push(...byWho.args) }
+  else if (name) { const byWho = whoWhere(who, lookup?.member); where.push(byWho.sql); args.push(...byWho.args) }
   if (lookup?.onlyRoom) {
     where.push('room = ?')
     args.push(lookup.onlyRoom)
@@ -472,21 +767,13 @@ export async function recallChat(dbFile, { query = '', who = '', date = '', plac
   const range = win && !lookup?.onlyRoom ? withChatDb(dbFile, db => chatRange(db,where,args,win)) : null
   const cap = Math.min(Math.max(1, Number(limit) || 8), CHAT.search), inWin = (r) => !win || win.has(r.at)
   const pick = (r) => ({ at: r.at, place: r.place, speaker: r.speaker, text: r.text, mine: r.mine, times: r.times ?? 1,
+    ...(r.origin && {origin:r.origin}),
     ...(r.room && {room:r.room}), ...(r.unknownRoom && {unknownRoom:true}),
     ...(r.timesAt && { timesAt:r.timesAt }), ...(r.reply && { reply:r.reply, replyAt:r.replyAt, estimated:r.estimated }), ...(r.standalone && { standalone:true }) })
-  
-  if (lookup?.pairs) lookup.pairs = lookup.pairs.filter(p=>(!lookup.onlyRoom || !p.inferredPlaces?.length) && !p.inferredPlaces?.some(place=>rooms.known.get(place)!==p.room))
   const pairs = (lookup?.pairs ?? []).filter(r => (!lookup.aliases || (lookup.targetRoom ? lookup.targetRoom === r.room : lookup.aliases.includes(r.place))) &&
-    (!name || (!SELF_WHO.test(name) && !name.includes('汀晚') && (exact ? toTw(r.speaker)===exact : toTw(r.speaker).toLowerCase().includes(name)))) &&
+    (!name || (!isHer(name, lookup?.member) && (exact ? toTw(r.speaker)===exact : toTw(r.speaker).toLowerCase().includes(name)))) &&
     inWin(r) && (!win || r.timesAt.every(at => win.has(at))))
-  
-  const rowKey = r => JSON.stringify([r.room || '',r.place,r.at,r.speaker])
-  const byQuestion = new Map()
-  for (const p of pairs) {
-    const key = rowKey(p), first = byQuestion.get(key)
-    if (!first) byQuestion.set(key,p)
-    else if (p.room === first.room) byQuestion.set(key,{...first, reply:first.reply+' / '+p.reply, timesAt:[...first.timesAt,...p.timesAt]})
-  }
+  const byQuestion = byQuestions(pairs)
   if (!terms.length) {
     if (!win && !name && !spot) return { total: 0, rows: [], ranked: false, windowed: false }
     const rows = withChatDb(dbFile, (db) => {
@@ -495,18 +782,36 @@ export async function recallChat(dbFile, { query = '', who = '', date = '', plac
     })
     if (!rows) return rows
     const hit = rows.filter(inWin)
-    return { ...(range && {range}), total: range?.total ?? hit.length, rows: hit.slice(0, cap).map(r => pick(byQuestion.get(rowKey(r)) ?? r)), ranked: false, windowed: Boolean(win), ...(exact && {exact}) }
+    return { ...(range && {range}), total: range?.total ?? hit.length, rows: hit.slice(0, cap).map(r => pick(byQuestion.get(rowKey(r)) ?? r)), ranked: false, windowed: Boolean(win), ...(exact && {exact}), ...(lookup?.friend && {recent:recentTalks(lookup)}) }
   }
+  
+  const originRoom=rooms.column==='room' && !lookup?.self && lookup?.originRoom
+  const patterns=[]
+  const like=terms.map(({w})=>{
+    const chars=[...w]
+    if (!originRoom || chars.length<2 || chars.length>16) {
+      patterns.push('%'+w+'%')
+      return 'text_tw LIKE ?'
+    }
+    patterns.push('%'+chars[0]+'%',originRoom,'%'+w+'%')
+    return `(text_tw LIKE ? AND CASE WHEN mine=1 AND room=? AND length(text_tw)<=200 THEN ${compactSql('text_tw')} ELSE text_tw END LIKE ?)`
+  }).join(' OR ')
   const got = withChatDb(dbFile, db => {
     const near = groupMatches(db, lookup?.near ?? [], where, args, inWin, rooms)
     return { near, earlier: lookup && !lookup.onlyRoom && (near.length || lookup.speaker) ? checkedPairs(db,lookup,who,win,inWin,near,rooms) : [],
     own: lookup?.self ? ownCandidates(db,lookup,terms,now,inWin,rooms) : [],
     scope: Number(db.prepare(`SELECT count(*) AS n FROM chat WHERE ${where.join(' AND ')}`).get(...args)?.n ?? 0),
-    rows: db.prepare(`SELECT at, place, speaker, text, text_tw, mine, ${rooms.column} FROM chat WHERE ${where.join(' AND ')} AND (${terms.map(() => 'text_tw LIKE ?').join(' OR ')}) ORDER BY at DESC LIMIT ${RECALL_CHAT.scan}`).all(...args, ...terms.map((t) => `%${t.w}%`)).map(rooms.identify),
+    rows: db.prepare(`SELECT id, at, place, speaker, text, text_tw, mine, ${rooms.column} FROM chat WHERE ${where.join(' AND ')} AND (${like}) ORDER BY at DESC LIMIT ${RECALL_CHAT.scan}`).all(...args, ...patterns),
     }
   })
   if (!got) return got
+  
+  const raw=lookup?.originRoom && !lookup.self ? got.rows.filter(r=>r.room===lookup.originRoom) : []
+  const origins=raw.length ? statements(dbFile,raw,lookup.originRoom,query,
+    Math.max(lookup.originSince ?? 0,now-CHAT.keepDays*DAY_MS),now,inWin) : []
+  got.rows.forEach(rooms.identify)
   for (const p of got.earlier) if (!byQuestion.has(rowKey(p))) byQuestion.set(rowKey(p),p)
+  const recent = lookup?.friend && recentTalks(lookup,got.earlier)
   if (lookup?.ownWindow) {
     const {start,stop}=lookup.ownWindow
     for (const [key,p] of byQuestion) {
@@ -518,7 +823,13 @@ export async function recallChat(dbFile, { query = '', who = '', date = '', plac
   const rows = [...all.values()].sort((a,b) => b.at-a.at)
   
   const bodyOf = r => saidBody(r.text_tw ?? toTw(r.text).toLowerCase()) + (r.reply ? '\n' + toTw(saidBody(r.reply)).toLowerCase() : '')
-  const body = rows.map(bodyOf), scores = topicScores(body.map(b => b.replace(/@\S+/g,' ')), terms, got.scope)
+  const body = rows.map(bodyOf)
+  const scores = topicScores(body.map((b,i) => {
+    const r=rows[i]
+    if (originRoom && r.mine && r.room===originRoom && r.text_tw?.length<=200 &&
+        /[ \t\u00a0\u3000]/u.test(r.text_tw) && (namedByMe(r.text_tw) || attributionTerm(r.text_tw))) b=compactName(r.text_tw)
+    return b.replace(/@\S+/g,' ')
+  }), terms, got.scope)
   
   const same = new Map()
   
@@ -542,11 +853,29 @@ export async function recallChat(dbFile, { query = '', who = '', date = '', plac
     if (!same.has(key)) same.set(key, candidate(r, 0))
     if (same.get(key).at === r.at) same.get(key).source = ref
   }
-  const s = await sift(query, [...same.values()], { rank, limit: cap, windowed: Boolean(win), own:got.own, select:selectChat })
+  const reserved=[]
+  for (const {r,term,valid} of origins) {
+    const key=keyOf(r,bodyOf(r)), hit=same.get(key)
+    if (!hit?.lex || hit.origin) continue
+    
+    const original={...candidate(r,hit.lex),origin:{term,at:r.at,valid}}
+    same.set(key,original)
+    if (reserved.length<2) reserved.push(original)
+  }
+  const s = await sift(query, [...same.values()], { rank, limit: cap, windowed: Boolean(win), own:got.own, select:selectChat, reserved })
   const answers = new Set(s.rows.flatMap(r => r.reply ? (r.timesAt ?? [r.replyAt]).map(at => answerKey(r,at)) : []))
   let found = s.rows.filter(c => !c.mine || !answers.has(answerKey(c))).map((c) => c.source ? { ...pick(c), source: c.source } : pick(c))
+  if (lookup?.originRoom && !lookup.self) {
+    found=bindAnswers(dbFile,found,origins,lookup,raw,now,query)
+    const current=s.judged && !s.lexOnly ? found.filter(r=>r.origin && r.mine) : []
+    for (const r of found) {
+      if (!r.attribution || !current.length) continue
+      const check=correctionFor(dbFile,r,current,lookup.pairs ?? [],inWin)
+      if (check?.()) { r.superseded=true; r.correction=check }
+    }
+  }
   if (lookup?.onlyRoom) found = verifiedWords(dbFile, lookup.onlyRoom, found, lookup.self?.question)
-  return { ...(range && {range}), total: s.judged && !s.lexOnly ? s.passed : matched, rows: found, ranked: s.rows.length > 0, judged: s.judged, lexOnly: Boolean(s.lexOnly), matched, scope: got.scope, windowed: Boolean(win) }
+  return { ...(range && {range}), total: s.judged && !s.lexOnly ? s.passed : matched, rows: found, ranked: s.rows.length > 0, judged: s.judged, lexOnly: Boolean(s.lexOnly), matched, scope: got.scope, windowed: Boolean(win), ...(recent && {recent}) }
 }
 
 
@@ -583,7 +912,7 @@ export function correctedAnswers(file, cards, near) {
   for (const c of cards) {
     const match = /^群裡 (\d{4}-\d\d-\d\d \d\d:\d\d)（(.+)）$/.exec(c.src)
     if (!match || !c.text.includes('（接著）')) continue
-    if (!c.correctedAt && !cardFixes(c.text).length) continue
+    if (!(c.correctedAt ?? cardFixes(c.text)).length) continue
     const [,stamp,place] = match
     if (!blocked.has(place)) blocked.set(place,new Set())
     const times = blocked.get(place)
@@ -595,7 +924,10 @@ export function correctedAnswers(file, cards, near) {
       
       const start = Date.parse(stamp.replace(' ','T')), answer = c.doc?.split('\n我：')[1]
       const rows = withChatDb(file, db=>db.prepare('SELECT at,text FROM chat WHERE place=? AND mine=1 AND at>=? AND at<?').all(place,start,start+60000))
-      for (const r of rows ?? []) if (answer?.startsWith(flatChat(r.text))) times.add(r.at)
+      for (const r of rows ?? []) {
+        const named=namedByMe(r.text) || attributionTerm(r.text)
+        if (named ? quoteText(answer)===quoteText(r.text) : answer?.startsWith(flatChat(r.text))) times.add(r.at)
+      }
     }
   }
   if (blocked.size) withChatDb(file, db=>{

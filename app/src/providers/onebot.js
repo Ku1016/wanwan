@@ -2,9 +2,10 @@
 
 
 
+import { sourceKey } from '../../dsh-bridge/lib/withdrawals.js'
 import { fetchMedia, MEDIA_MAX, MEDIA_MAX_BYTES, quoteLine, sniffImage } from './discord-media.js'
-import { callsHer, fishParts, notOwner } from './fish-bridge.js'
-import { HAND_TYPED_QQ, quoteBody, UNCONFIRMED_QQ } from '../../dsh-bridge/lib/paths.js'
+import { callsHer, fishParts, notOwner, trimAuthored } from './fish-bridge.js'
+import { bracketEnds, HAND_TYPED_QQ, quoteBody, quoteText, UNCONFIRMED_QQ } from '../../dsh-bridge/lib/paths.js'
 import { DOC_EXTS, extOf } from '../../dsh-bridge/lib/doc.js'
 import { QQ_FACES } from '../../dsh-bridge/lib/stickers.js'
 import { isOwner } from './bridges.js'
@@ -22,7 +23,12 @@ export const FORWARD_MAX = 40
 
 export const stickerOf = (d = {}) => Boolean(d.emoji_id) || Number(d.sub_type) === 1
 
-export const stickerName = (d = {}) => { const s = String(d.summary ?? '').replace(/^\[|\]$/g, '').trim(); return s && !/^(动画表情|動畫表情|图片|圖片)$/.test(s) ? s : '' }
+export function stickerName(d = {}) {
+  const raw = String(d.summary ?? '').trim()
+  
+  const name = raw.startsWith('[') && bracketEnds(raw).get(0) === raw.length ? raw.slice(1, -1).trim() : raw
+  return /^(动画表情|動畫表情|图片|圖片)$/.test(name) ? '' : name
+}
 
 
 export function qqTypedText(message) {
@@ -32,23 +38,32 @@ export function qqTypedText(message) {
 
 
 
-export function parseMessage(message, names = null) {
+export function parseMessage(message, names = null, authored = null) {
   const segs = Array.isArray(message) ? message : cqToSegments(String(message ?? ''));
   let text = '', replyId = '', images = 0, forwarded = false, forwardId = '';
   const at = [];
   for (const s of segs) {
     const d = s?.data ?? {};
-    if (s?.type === 'text') text += String(d.text ?? '');
+    if (s?.type === 'text') {
+      const start = text.length;
+      text += String(d.text ?? '');
+      if (authored && text.length > start) authored.push([start,text.length]);
+    }
     else if (s?.type === 'at') { const qq = String(d.qq ?? ''), name = names?.[qq] || d.name; at.push(qq); if (name) text += `@${name} `; }
     else if (s?.type === 'reply') replyId = String(d.id ?? '');
-    else if (s?.type === 'image' || s?.type === 'mface') { images += 1; text += s.type === 'mface' || stickerOf(d) ? `[表情包${stickerName(d) ? `：${stickerName(d)}` : ''}]` : '[圖片]'; } 
+    else if (s?.type === 'image' || s?.type === 'mface') {
+      images += 1;
+      const sticker = s.type === 'mface' || stickerOf(d);
+      const name = sticker && stickerName(d);
+      text += sticker ? (name ? '[表情包：' + name + ']' : '[表情包]') : '[圖片]';
+    }
     else if (s?.type === 'face') text += QQ_FACES[d.id] ? `[表情：${QQ_FACES[d.id]}]` : '[表情]'; 
     else if (s?.type === 'record') text += '[語音]';
     else if (s?.type === 'video') text += '[影片]';
     else if (s?.type === 'file') text += `[檔案${d.name || d.file ? `：${d.name || d.file}` : ''}]`; 
     else if (s?.type === 'forward') { forwarded = true; forwardId = String(d.id ?? d.res_id ?? ''); text += '[聊天記錄]'; } 
   }
-  return { text: text.trim(), at, replyId, images, ...(forwarded ? { forwarded } : {}), ...(forwardId ? { forwardId } : {}) }; 
+  return { text: trimAuthored(text, authored), at, replyId, images, ...(forwarded ? { forwarded } : {}), ...(forwardId ? { forwardId } : {}) }; 
 }
 
 
@@ -169,6 +184,11 @@ function ownerIdentity(uid, owner) {
 
 
 
+export function privateEventKey(ev) {
+  return ev.post_type==='message' && ev.message_type==='private' ? sourceKey('qq:dm',ev.message_id) : ''
+}
+
+
 export function qqToBridge(ev, { owner = '', groups = [], selfId = '', names = [], mine = new Set() } = {}) {
   if (ev?.post_type !== 'message') return null
   const uid = String(ev.user_id ?? '')
@@ -186,7 +206,7 @@ export function qqToBridge(ev, { owner = '', groups = [], selfId = '', names = [
   const gid = String(ev.group_id ?? '')
   if (ev.message_type !== 'group' || !groups.map(String).includes(gid)) return null
   const speaker = person.known ? '星夢' : notOwner(String(ev.sender?.card || ev.sender?.nickname || uid))
-  const called = (selfId && at.includes(String(selfId))) || (replyId && mine.has(replyId)) || callsHer(text, names) /* 公開版省略內部註記 */
+  const called = (selfId && at.includes(String(selfId))) || (replyId && mine.has(replyId)) || callsHer(text, names, replyId || at.length)
   
   
   return { kind: 'group', body: { text, scene: 'group', speaker, messageId: `qq:${gid}:${ev.message_id}`, called: Boolean(called), room: `qq:${gid}`, ...(uid ? { uid: `qq:${person.uid}` } : {}), ...(person.known ? { owner: true } : {}) } }
@@ -204,8 +224,8 @@ export function qqSelfTyped(ev, { groups = [], selfId = '', names = [], mine = n
   if (!selfId || String(ev.user_id ?? '') !== String(selfId) || !groups.map(String).includes(gid)) return null
   const raw = ev.message ?? ev.raw_message, typed = qqTypedText(raw)
   if (!typed || /^#[a-z]\w*(\s|$)/i.test(typed) || /^SnowLuma 状态\s*[\r\n]/.test(typed)) return null
-  const { text, replyId } = parseMessage(raw)
-  const called = (replyId && mine.has(replyId)) || callsHer(text, names) 
+  const { text, replyId, at } = parseMessage(raw)
+  const called = (replyId && mine.has(replyId)) || callsHer(text, names, replyId || at.length) 
   return { kind: 'group', body: { text, scene: 'group', speaker: '星夢', messageId: `qq:${gid}:${ev.message_id}`, called: Boolean(called), room: `qq:${gid}`, viaSelf: true } }
 }
 
@@ -491,8 +511,8 @@ export async function qqForward(id, call, identity) {
     const heading = n => `（轉發了一段聊天記錄，共 ${nodes.length} 則${nodes.length > n ? `，下面是前 ${n} 則` : ''}：\n`
     for (const n of nodes.slice(0, FORWARD_MAX)) {
       const msg = n?.message ?? n?.content ?? n?.raw_message
-      const t = parseMessage(msg).text.replace(/\s+/g, ' ').trim()
-      const name = String(n?.sender?.card || n?.sender?.nickname || n?.user_id || '某人').replace(/[\s：]+/g,' ').slice(0,40)
+      const t = quoteText(parseMessage(msg).text)
+      const name = quoteText(String(n?.sender?.card || n?.sender?.nickname || n?.user_id || '某人').replaceAll('：',' ')).slice(0,40)
       const cut = t.length > 200
       const line = name + '：' + (cut ? t.slice(0,200) + '…' : t)
       if (heading(rows.length+1).length + [...rows,line].join('\n').length + 1 > 900) break

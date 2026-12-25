@@ -229,12 +229,13 @@ export function rotationFromRounds(room, context, outbox) {
 }
 
 
-export function createGroupSamples({ isOn, noLearn, rank, file, onlyRoom = () => false, seed, log = () => {}, pick = createSamplePicker() }) {
+export function createGroupSamples({ isOn, noLearn, rank, file, onlyRoom = () => false, seed, styleForTurn, log = () => {}, pick = createSamplePicker() }) {
   const recent = new Map()
   const select = async (room, target, samples, chat, { model, words, rows, batch, aim, legacy = false, rhythmOnly = false, history = '', round = [], sampleBot, roomLines, selection, rsi = {} } = {}) => {
     const local = onlyRoom(room), ranked = !legacy && !rhythmOnly && usesGeminiStyle(model)
     const voice = isOn('mech:voice'), sorted = !local && voice && isOn('mech:sampletarget')
-    const limited = local ? [] : limitSampleBot(samples,sampleBot)
+    const fit=styleForTurn?.()
+    const limited = local ? [] : limitSampleBot(fit ? fit({samples,target}).samples : samples,sampleBot)
     const base = sorted ? limitSampleBot(pick(room, target, limited, chat, { model }),sampleBot) : limited
     const learn = local && isOn('mech:qqrsi')
     if (rhythmOnly && !learn) return base
@@ -263,7 +264,7 @@ export function createGroupSamples({ isOn, noLearn, rank, file, onlyRoom = () =>
       const before = Date.now()
       
       const excludedIds = excludedQQ(rows,room)
-      const pairs = roomPairs(rows, { room, before, seen, batch, stats, strict: local, links, excludedIds })
+      const pairs = roomPairs(rows, { room, before, seen, batch, stats, strict: local, links, excludedIds }).filter(p=>!fit || fit.allow(p.style))
       
       let candidates = ranked ? await matchRoomPairs(words, pairs, { rank, stats }) : []
       const second = !stats.整句 && !stats.片段 && !stats.近似

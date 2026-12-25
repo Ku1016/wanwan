@@ -31,6 +31,10 @@ public static class MapDump
         if (string.IsNullOrWhiteSpace(dir)) dir = @"D:\wanwan\amongus\maps";
         Directory.CreateDirectory(dir);
         string map = ship.GetTypeForMessage().ToString();
+        // 已經畫過的地圖不覆蓋：影片定位（video_where.py）的結果是照那幾個檔算的，蓋掉以後舊結果就對不回去
+        foreach (string ext in new[] { ".rgb", ".rooms", ".json" })
+            if (File.Exists(Path.Combine(dir, map + ext)))
+                return new Dictionary<string, object> { ["ok"] = false, ["note"] = $"{Path.Combine(dir, map + ext)} 已經有了，不覆蓋。要重畫請給另一個資料夾" };
 
         // 範圍：所有房間的範圍合起來，四周多留 3 格
         PlainShipRoom[] rooms = ship.AllRooms.Where(r => r && r.roomArea).ToArray();
@@ -81,7 +85,6 @@ public static class MapDump
             rgb[i * 3 + 2] = px[i].b;
         }
         Object.Destroy(tex);
-        File.WriteAllBytes(Path.Combine(dir, map + ".rgb"), rgb);
 
         // 每一點屬於哪個房間（房間清單第幾個＋1；走廊也是一個房間）
         int rw = Mathf.CeilToInt(b.size.x * ROOM_PPU), rh = Mathf.CeilToInt(b.size.y * ROOM_PPU);
@@ -93,7 +96,6 @@ public static class MapDump
             for (int k = 0; k < rooms.Length; k++)
                 if (rooms[k].roomArea.OverlapPoint(p)) { roomPx[y * rw + x] = (byte) (k + 1); break; }
         }
-        File.WriteAllBytes(Path.Combine(dir, map + ".rooms"), roomPx);
 
         Dictionary<string, object> info = new()
         {
@@ -111,7 +113,29 @@ public static class MapDump
             ["layers"] = layers,
             ["hidden"] = Hidden,
         };
-        File.WriteAllText(Path.Combine(dir, map + ".json"), JsonSerializer.Serialize(info));
+
+        // 三個檔是一套：先各寫成這一次專用的暫存檔，全部寫完才換成正式的名字。換到一半失敗就把已經換上去的也拿掉，
+        // 不留下不成套、之後又擋住重畫的地圖檔；暫存檔名每次不同，兩個遊戲同時匯出不會互踩
+        string[] exts = { ".rgb", ".rooms", ".json" };
+        string tag = "." + Guid.NewGuid().ToString("N") + ".tmp";
+        List<string> moved = new();
+        try
+        {
+            File.WriteAllBytes(Path.Combine(dir, map + exts[0] + tag), rgb);
+            File.WriteAllBytes(Path.Combine(dir, map + exts[1] + tag), roomPx);
+            File.WriteAllText(Path.Combine(dir, map + exts[2] + tag), JsonSerializer.Serialize(info));
+            foreach (string ext in exts)
+            {
+                File.Move(Path.Combine(dir, map + ext + tag), Path.Combine(dir, map + ext)); // 正式的檔已經在的話會丟例外，不會蓋掉
+                moved.Add(Path.Combine(dir, map + ext));
+            }
+        }
+        catch
+        {
+            foreach (string path in moved) File.Delete(path);
+            foreach (string ext in exts) File.Delete(Path.Combine(dir, map + ext + tag));
+            throw;
+        }
         return new Dictionary<string, object> { ["ok"] = true, ["note"] = $"{map}：地圖 {w}x{h}（每格 {PPU} px）、房間圖 {rw}x{rh}，存在 {dir}" };
     }
 }

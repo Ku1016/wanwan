@@ -25,6 +25,7 @@ import cv2
 import numpy as np
 
 import video_meetings as vm
+from safe_write import fresh, moment, new_file, retrieve, rewriting
 from video_scan import load_tpl, measure
 
 STEP = 1.5                  # 會議裡每幾秒看一幀
@@ -162,15 +163,31 @@ def about_self(msg):
     return ('r' if role else '') + ('p' if PLACE & set(words) or '02' in words else '') + ('t' if TASK & set(words) else '')
 
 
-# 用 winocr.ps1 讀一個資料夾裡的圖；回傳 {檔名: [行（照上下排）]}
+# 把裁下來的小圖存進暫存資料夾給文字辨識讀；存不成就停（少一張會被當成那裡沒有字）
+def save_crop(path, img):
+    if not cv2.imwrite(path, img):
+        raise SystemExit(f'{path} 這張裁圖存不成（磁碟滿了，或資料夾不能寫）。沒有存檔；排除之後再重跑。')
+
+
+# 用 winocr.ps1 讀一個資料夾裡的圖；回傳 {檔名: [行（照上下排）]}。資料夾裡沒有圖就不用辨識，回空的。
+# 辨識叫不起來、中途出錯、有錯誤輸出、少回任何一張都停下來：少的那張會被當成沒有字，存成正式的檔之後照不覆蓋的規矩就重跑不了
 def ocr(folder):
+    want = sorted(n for n in os.listdir(folder) if n.lower().endswith('.png'))
+    if not want:
+        return {}
     res = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', OCR, folder], capture_output=True, text=True,
                          encoding='utf-8', errors='replace')
-    out = {}
+    if res.returncode or res.stderr.strip():
+        raise SystemExit(f'文字辨識出錯（結束碼 {res.returncode}）：{res.stderr.strip()[:600] or "沒有錯誤訊息"}\n沒有存檔；排除之後再重跑。')
+    out, got = {}, []
     for line in res.stdout.splitlines():
         if line.startswith('{'):
             d = json.loads(line)
-            out[os.path.basename(d['file'])] = [ln['text'] for ln in sorted(d['lines'] or [], key=lambda ln: ln['y'])]
+            got.append(os.path.basename(d['file']))
+            out[got[-1]] = [ln['text'] for ln in sorted(d['lines'] or [], key=lambda ln: ln['y'])]
+    if sorted(got) != want:  # 少一張、多一張、同一張回兩次都算
+        raise SystemExit(f'文字辨識回的結果跟送去的圖對不上（送 {len(want)} 張，回 {len(got)} 張）。沒有存檔；'
+                         f'重跑一次，還是一樣就單獨跑 powershell -File {OCR} <圖> 看是哪一張。')
     return out
 
 
@@ -178,57 +195,63 @@ def ocr(folder):
 def scan(video):
     cv2.setNumThreads(1)
     base = os.path.splitext(video)[0]
+    out = fresh(base + '.chat.jsonl')  # 已經讀過的不覆蓋：重讀一部要好幾分鐘，投票的權重是照它練的
     tpl = {n: load_tpl(n) for n in ('who_is', 'vote_res')}
     plate_tpls = vm.load_plate_tpls()
     with open(base + '.meetings.csv', encoding='utf-8') as f:
         rows = list(csv.DictReader(f))
     os.makedirs(TMP, exist_ok=True)
     tmp = tempfile.mkdtemp(prefix='chat_', dir=TMP)
-    cap = cv2.VideoCapture(video)
-    meta = []      # 每場：(開始秒, 名牌 [[(名字檔, 顏色)…] 或 None]×15, 活著的名牌, 泡泡檔)
-    for m, r in enumerate(rows):
-        start, end = float(r['start']), float(r['end'])
-        plates, alive, seen, shots, last_shot, plate_shots = None, [], set(), [], -99.0, 0
-        cap.set(cv2.CAP_PROP_POS_MSEC, start * 1000)
-        nxt, frame = start, 0
-        while True:
-            ok = cap.grab()
-            t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
-            if not ok or t > end:
-                break
-            if t < nxt:
-                continue
-            nxt, frame = t + STEP, frame + 1
-            _, img = cap.retrieve()
-            gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255
-            if plate_shots < PLATE_SHOTS and t - last_shot >= 3 and measure(gray, tpl['who_is'], (669, 97))[0] >= vm.SHOWN['who_is']:
-                if plates is None:  # 第一次：哪些格子有人、誰死了
-                    dead = vm.plate_scores(vm.redness(img), plate_tpls['dead'], 'dead')
-                    spread = vm.plate_spread(gray)
-                    plates = [[] if spread[k] >= vm.EMPTY_SPREAD else None for k in range(15)]
-                    alive = [k for k in range(15) if plates[k] is not None and dead[k] < vm.DEAD_SURE]
-                last_shot, plate_shots = t, plate_shots + 1
-                for k in range(15):
-                    if plates[k] is None:
-                        continue
-                    x, y = vm.PLATE_X[k % 3], vm.PLATE_Y[k // 3]
-                    name = f'{m:03d}_p{k:02d}_{len(plates[k])}.png'
-                    cv2.imwrite(os.path.join(tmp, name), cv2.resize(img[y + 14:y + 56, x + 100:x + 318], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC))
-                    plates[k].append((name, backpack_color(img, x, y)[0]))
-            for x, y, w, h in bubbles(img):
-                crop = img[max(0, y - 2):y + h + 2, x:x + w]
-                key = hashlib.md5((cv2.resize(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), (64, 8)) // 16).tobytes()).hexdigest()
-                if key in seen:  # 前幾幀已經讀過的同一個泡泡
+    try:  # 不管怎麼離開（讀完、沒讀完、辨識出錯、被按掉），裁下來的小圖都清掉
+        cap = cv2.VideoCapture(video)
+        meta = []      # 每場：(開始秒, 名牌 [[(名字檔, 顏色)…] 或 None]×15, 活著的名牌, 泡泡檔)
+        for m, r in enumerate(rows):
+            start, end = float(r['start']), float(r['end'])
+            plates, alive, seen, shots, last_shot, plate_shots = None, [], set(), [], -99.0, 0
+            cap.set(cv2.CAP_PROP_POS_MSEC, start * 1000)
+            nxt, frame, skip, last, t = start, 0, 0.0, start, None
+            while True:
+                ok = cap.grab()
+                t = moment(cap, video, t) if ok else last
+                skip = max(skip, t - last)
+                if not ok or t > end:
+                    break
+                last = t
+                if t < nxt:
                     continue
-                seen.add(key)
-                name = f'{m:03d}_b{frame:03d}_{y:03d}.png'
-                cv2.imwrite(os.path.join(tmp, name), cv2.resize(crop, None, fx=3 if h < 45 else 2, fy=3 if h < 45 else 2, interpolation=cv2.INTER_CUBIC))
-                shots.append(name)
-        meta.append((start, plates, alive, shots))
-    text = ocr(tmp)
-    shutil.rmtree(tmp, ignore_errors=True)
+                nxt, frame = t + STEP, frame + 1
+                img = retrieve(cap, video)
+                gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255
+                if plate_shots < PLATE_SHOTS and t - last_shot >= 3 and measure(gray, tpl['who_is'], (669, 97))[0] >= vm.SHOWN['who_is']:
+                    if plates is None:  # 第一次：哪些格子有人、誰死了
+                        dead = vm.plate_scores(vm.redness(img), plate_tpls['dead'], 'dead')
+                        spread = vm.plate_spread(gray)
+                        plates = [[] if spread[k] >= vm.EMPTY_SPREAD else None for k in range(15)]
+                        alive = [k for k in range(15) if plates[k] is not None and dead[k] < vm.DEAD_SURE]
+                    last_shot, plate_shots = t, plate_shots + 1
+                    for k in range(15):
+                        if plates[k] is None:
+                            continue
+                        x, y = vm.PLATE_X[k % 3], vm.PLATE_Y[k // 3]
+                        name = f'{m:03d}_p{k:02d}_{len(plates[k])}.png'
+                        save_crop(os.path.join(tmp, name), cv2.resize(img[y + 14:y + 56, x + 100:x + 318], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC))
+                        plates[k].append((name, backpack_color(img, x, y)[0]))
+                for x, y, w, h in bubbles(img):
+                    crop = img[max(0, y - 2):y + h + 2, x:x + w]
+                    key = hashlib.md5((cv2.resize(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), (64, 8)) // 16).tobytes()).hexdigest()
+                    if key in seen:  # 前幾幀已經讀過的同一個泡泡
+                        continue
+                    seen.add(key)
+                    name = f'{m:03d}_b{frame:03d}_{y:03d}.png'
+                    save_crop(os.path.join(tmp, name), cv2.resize(crop, None, fx=3 if h < 45 else 2, fy=3 if h < 45 else 2, interpolation=cv2.INTER_CUBIC))
+                    shots.append(name)
+            vm.unread(video, start, end, frame, skip, last, ok)  # 這場的畫面沒讀完就停，不存半份聊天
+            meta.append((start, plates, alive, shots))
+        text = ocr(tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     old = set()    # 前幾場就看過的訊息：聊天紀錄會留到下一場，打開時先看到的是上一場的
-    with open(base + '.chat.jsonl', 'w', encoding='utf-8') as f:
+    with new_file(out) as f:
         for start, shots_of_plates, alive, shots in meta:
             plates = [None] * 15
             for k, got in enumerate(shots_of_plates or []):
@@ -304,11 +327,12 @@ def tally(said, plates, alive):
     return out
 
 
-# 用存好的 <影片>.chat.jsonl 重新算點名（改了判斷規則不用重讀影片）；回傳場數
+# 用存好的 <影片>.chat.jsonl 重新算點名（改了判斷規則不用重讀影片）；改之前的那份留成 .before-<時間>，新的寫完才換上去，
+# 同一時間只讓一個程序改同一個檔。回傳場數
 def recount(path):
-    with open(path, encoding='utf-8') as f:
-        rows = [json.loads(line) for line in f]
-    with open(path, 'w', encoding='utf-8') as f:
+    with rewriting(path) as (f, _):
+        with open(path, encoding='utf-8') as src:  # 佔位之後才讀，讀到的一定是最新的
+            rows = [json.loads(line) for line in src]
         for r in rows:
             plates = [tuple(p) if p else None for p in r['plates']]
             f.write(json.dumps({**{k: r[k] for k in ('start', 'plates', 'alive', 'said')}, **tally(r['said'], plates, r['alive'])},

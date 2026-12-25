@@ -18,6 +18,12 @@ import { alarmsFact, alarmTool, createHome, dayKey, groupThread, ownerSaid, crea
 import { dream } from '../dsh-bridge/lib/dream.js';
 import { asksNotebooks, createNotebookFacts, wikiOpenTool } from '../dsh-bridge/lib/wiki.js';
 import { WAKE_SOURCE } from '../dsh-bridge/lib/home.js';
+import { personaFit } from '../dsh-bridge/lib/persona-fit.js';
+import { sourceKey, validKey, withdrawnKeys } from '../dsh-bridge/lib/withdrawals.js';
+import { authoredRanges, callsByName, otherAddress } from '../dsh-bridge/lib/group-focus.js';
+import { mentionsSelfName, selfStatement } from '../dsh-bridge/lib/chatlog.js';
+import { toTw } from '../dsh-bridge/lib/tw.js';
+import { isRoom } from '../dsh-bridge/lib/paths.js';
 import { createAcquaintances, exchanges } from '../dsh-bridge/lib/acquaintances.js';
 import { createFriendChat, friendResting, noteUsage } from '../dsh-bridge/lib/friend-chat.js';
 import { askModel, dropScript, MIND } from '../dsh-bridge/lib/mind.js';
@@ -31,7 +37,7 @@ import { boardDays, boardScope, recentRoomThread, topicBackground } from '../dsh
 import { chatRangeText, memoryHint, ownerDayFact } from '../dsh-bridge/lib/chatlog.js';
 import { daysAgo, mergeOwnerRows, ownerRows, pastFacts, pastFactsSifted, whoIs } from '../dsh-bridge/lib/chatlog.js'; 
 import { searchTalk } from '../dsh-bridge/lib/recall.js';
-import { hitExcerpt, queryDate } from '../dsh-bridge/lib/recall.js';
+import { dropWrong, hideFileLabels, hitExcerpt, mention, queryDate } from '../dsh-bridge/lib/recall.js';
 import { agoOf, cleanQuery, NIGHT_TAIL, queryTerms, recallTalk, windowOf } from '../dsh-bridge/lib/recall.js'; 
 import { correctedAnswers, lookupGroup, recallChat } from '../dsh-bridge/lib/chatlog.js'; 
 import { asksPast, cardsText, freshCards, groupSafeCards, createAutoRecall,createRecall, createWarm, dropPinned, ICLOUD_BACKUP, talkSearchTool, talkWith, episodesFact, episodesSince, talkDbFile, fadedNews, keepTalkTool, VOICE_POOL } from '../dsh-bridge/lib/recall.js';
@@ -43,6 +49,7 @@ import { createLearner, EXPRESSIONS, learnedFact, LIVE, nearHabits, pickHabits, 
 import { FEEL, recordFeeling, updateFeel } from '../dsh-bridge/lib/feel.js';
 import { glossed, HOOK_WAKE, lateFact, NET_SLANG, openingText, pickNet } from '../dsh-bridge/lib/hijack.js';
 import { forLearning, noteRows, noteSpeech } from '../dsh-bridge/lib/ai-names.js';
+import { isAiName, looksAi } from '../dsh-bridge/lib/ai-names.js';
 
 
 
@@ -104,8 +111,9 @@ import { hearDirect, musicTools } from '../dsh-bridge/lib/ears-direct.js';
 import { shellTools } from '../dsh-bridge/lib/shell.js';
 import { createDesktop } from '../dsh-bridge/lib/desktop.js';
 import { BACKUP, snapshotIfChanged } from '../dsh-bridge/lib/home-backup.js';
-import { BRIDGE_DIR, HER_WORK_DIR, isQQGroup } from '../dsh-bridge/lib/paths.js';
-import { singAvailability, singLine, singTool, watchSingJobs } from '../dsh-bridge/lib/sing.js';
+import { BRIDGE_DIR, HER_WORK_DIR, isQQGroup, looksOwner } from '../dsh-bridge/lib/paths.js';
+import { singAvailability, singLine, singTool, unsentSongs, watchSingJobs } from '../dsh-bridge/lib/sing.js';
+import { createResultKeeper } from '../dsh-bridge/lib/result-keeper.js';
 import { catchPhrases, COMPARE, compareFact, createCollector, LEARN, learnFiles, pairsOf, similarText, somePhrases, statsFact } from '../dsh-bridge/lib/learnfrom.js';
 import { createPeople, peopleFact, peopleTool, uidOf } from '../dsh-bridge/lib/people.js';
 import { personFact } from '../dsh-bridge/lib/people.js'; 
@@ -319,7 +327,7 @@ const liveLearned = () => (liveStore ??= createLearner({ ask: askSide /* 公開�
 const learnedIn = (place) => (place && isOn('mech:learn') ? liveLearned().list(samePlaces(place, readJson(GROUP_STATE_FILE, {}).places)) : []);
 
 let peopleStore = null, acquaintances = null;
-const peopleOf = () => (peopleStore ??= createPeople({ seed: () => readGroupLog(GROUP_LOG_FILE), impression: uid => acquaintances?.group(uid) ?? '' }));
+const peopleOf = () => (peopleStore ??= createPeople({ seed: () => readGroupLog(GROUP_LOG_FILE), impression: (uid, room) => room ? acquaintances?.group(uid, room) ?? '' : '' }));
 
 
 
@@ -356,9 +364,103 @@ function fitLookup(parts, limit, duplicates) {
 }
 
 
+function groupQuestion(row, line, shown, manual) {
+  const ranges=authoredRanges(row.text,row.authored);
+  if (row.authored!==undefined && !ranges.length) return '';
+  
+  const end=ranges.at(-1)?.[1] ?? row.text.length;
+  const note=/^\n+（[^\r\n]*）$/u;
+  const suffix=row.text.slice(end);
+  
+  const thread=/^\n\n（你們這一串在講的圖：(?:\n[A-Za-z]:[\\/][^\s（）]+\.(?:png|jpe?g|gif|webp|mp4|mov))+）$/iu.test(suffix);
+  if (suffix && !thread && (!note.test(suffix) || /傳了|圖片|表情|檔案|附件|轉發|語音|字幕|影片|引用|這一串在講的圖/u.test(suffix))) return '';
+  const original=row.text.slice(0,end);
+  if (shown!==original && !(shown.startsWith(original) && note.test(shown.slice(end)))) return '';
+  const quote=/^（回覆 你那則「[^\n]*」）\r?\n/u.exec(row.text)?.[0] ?? '';
+  if (quote && (!line.quotedSelf || line.quotedRoom!==row.room || line.to?.re!=='self' || !ranges.length)) return '';
+  if (!quote && (line.to?.re || row.text.startsWith('（回覆'))) return '';
+  const body=original.slice(quote.length);
+  const at=line.to?.at ?? [];
+  if (at.some(x=>x!=='self') || (!quote && !at.includes('self') && !callsByName(line))) return '';
+  const start=quote.length+(body.match(/^(?:[@＠]你\s+)+/u)?.[0].length ?? 0);
+  if (start>quote.length && !at.includes('self')) return '';
+  if (thread && (!quote || start===quote.length || shown!==original || ranges.length!==1 ||
+      ranges[0][0]<quote.length+2 || ranges[0][0]>start)) return '';
+  let query=original.slice(start);
+  if (ranges.length) {
+    
+    const authored=ranges.map(([a,b])=>row.text.slice(Math.max(start,a),b)).filter(Boolean);
+    if (authored.join('').trim()!==query.trim()) return '';
+    query=authored.join('\n');
+  }
+  query=query.trim();
+  if (!query || query.length>300 || /[「」『』“”"'《》\[\]【】@＠<>\\/\x60]|（(?:回覆|轉發|傳了)|私[訊讯聊下信]|[別别]群|其他群|隔壁群|(?:說|说|轉述|转述)[：:]/u.test(query)) return '';
+  return manual || /[？?嗎吗]|為什麼|为什么|怎麼|怎么|誰|谁|哪[裡里來来]|什麼|什么|是不是|記不記得|记不记得/u.test(query) ? query : '';
+}
+
+
+export function createGroupSelfEvidence({getGroup,logFile,dir,enabled,restart,now=Date.now}) {
+  return ({room,line,visible,deadline,manual=false,stage})=>{
+    
+    function source(pass={}) {
+      const group=getGroup();
+      if (!isRoom(room) || group.turnRoom()!==room || !enabled(room)) return;
+      const batch=group.episodeBatch(), calls=batch.filter(l=>l.called);
+      const l=calls.find(x=>String(x.no)===line.id), t=now(), before=Math.min(...batch.map(x=>x.at));
+      if (!l || !manual && calls.length!==1 || !Number.isFinite(before) || batch.some(x=>x.room!==room || x.at>t) ||
+          !Number.isSafeInteger(l.no) || l.no<=0 || String(l.no)!==line.id || batch.filter(x=>x.no===l.no).length!==1 ||
+          !uidOf(l.uid) || l.uid.split(':')[0]!==room.split(':')[0] || !l.place || !l.speaker ||
+          l.speaker!==line.speaker || l.text.length>=GROUP_LINE_MAX ||
+          t-l.at>300000 || otherAddress(line) || otherAddress(l) || /^(?:有人|你|群友|（.*）)$/u.test(l.speaker) ||
+          !l.owner && (isAiName(l.speaker) || looksAi(l.speaker))) return;
+      const key=sourceKey(room,l.messageId);
+      if (!key || (l.eventKey && l.eventKey!==key) || (pass.withdrawn??=withdrawnKeys(dir)).has(key)) return;
+      const rows=(pass.rows??=readGroupLog(logFile)).filter(r=>r.eventKey===key || (r.room===room && r.no===l.no && !r.mine));
+      const r=rows[0], at=Date.parse(r?.at);
+      if (rows.length!==1 || r.room!==room || r.no!==l.no || r.eventKey!==key || r.place!==l.place ||
+          r.uid!==l.uid || r.speaker!==l.speaker || r.text!==l.text || Boolean(r.owner)!==Boolean(l.owner) ||
+          !Number.isFinite(at) || at<l.at || at>t || JSON.stringify(r.to)!==JSON.stringify(l.to) ||
+          [r,l].some(x=>!x.called || x.mine || x.bot || x.voice || x.elsewhere || x.unconfirmed || x.inferred ||
+            x.estimated || x.shared || x.quotedAccount || x.viaSelf || x.revoked || x.deleted || x.withdrawn ||
+            x.hasFiles || x.files?.length || x.forwarded || x.wanDirected)) return;
+      const query=groupQuestion(r,l,line.text,manual);
+      if (!query || !visible.includes(line.text)) return;
+      return {query,before,since:restart(room,l.place),stamp:JSON.stringify([before,l.at,at,key,l.uid,l.place,l.owner,l.to,r.authored])};
+    }
+    const src=source(stage);
+    if (!src) return;
+    
+    const valid=(at,pass={})=>{
+      try {
+        
+        const seen=pass.sources??=new Map();
+        if (!seen.has(source)) seen.set(source,source(pass));
+        const current=seen.get(source);
+        return current?.stamp===src.stamp && current.query===src.query && current.since<=at && at<src.before;
+      } catch { return false; } 
+    };
+    if (manual) {
+      const words=toTw(src.query).toLowerCase();
+      
+      const generic=/^(?:[請你我幫先再就去來]|自己)*(?:查|找|翻|搜)(?:一?下|一?[查找翻搜]|看|記憶|紀錄|記錄|聊天|[啊呀吧啦嘛])*$/u.test(words.replace(/[\s，,。！!？?]/gu,''));
+      return {valid,generic,mentions:term=>mentionsSelfName(words,term)};
+    }
+    if (performance.now()>=deadline) return;
+    const hit=selfStatement(talkDbFile(logFile),{room,...src,deadline});
+    if (!hit || visible.includes(hit.r.text)) return;
+    const text='群組 '+chatLine(hit.r);
+    if (text.length>100 || /[\r\n]/.test(text) || hideAttachments(text)!==text || hideStickerNotes(text)!==text) return;
+    
+    return {text,own:[hit.r.text],row:{room,place:hit.r.place,at:hit.r.at,mine:true},
+      valid:pass=>valid(hit.r.at,pass) && hit.valid()};
+  };
+}
+
+
 function rankLabel(result, unit) {
   if (!result.judged) return `重排未完成，僅按字面排序，共 ${result.total} ${unit}`;
   if (result.lexOnly) return `重排沒有通過的結果，僅列該時段字面符合的 ${result.rows.length} ${unit}`;
+  if (result.rows[0]?.origin) return `重排通過 ${result.total} ${unit}，先列同群本人原話`;
   return `重排通過 ${result.total} ${unit}，最像的在前`;
 }
 
@@ -434,8 +536,8 @@ export function memoryPlaces(place, places, rows, room = places[place]) {
 
 function memoryPairs(rows, places) {
   const answers = new Map(), pairs = [];
-  exchanges(rows, [], places, (q, a, room) => {
-    const pair = { room, inferredPlaces:[q,a].filter(r=>!r.room).map(r=>r.place),
+  exchanges(rows, [], places, (q, a, room, guessed) => {
+    const pair = { room, uid: q.uid, ...(guessed && { estimated: true }), inferredPlaces:[q,a].filter(r=>!r.room).map(r=>r.place),
       at: Date.parse(q.at), place: q.place, speaker: q.speaker, text: q.text, mine: 0,
       replyAt: Date.parse(a.at), reply: a.text, timesAt: [Date.parse(a.at)] };
     answers.set(a, pair);
@@ -463,11 +565,30 @@ export function saveMessageMedia(body, dir, received) {
   return { files, quoted, fresh:files.filter(f => !quoted.includes(f)) };
 }
 
+const FRIEND_TALKS = 5; 
 
-export function createMemoryFor(auto, { groupLog: GROUP_LOG_FILE, privateRows, peopleOf, now = Date.now, rank, freshChat:readFresh, here = () => null, getPlaces = () => ({}), prefetch = () => true }) {
+const replyLabel = (r) => (r.estimated ? `你 ${Math.round((r.replyAt - r.at) / 1000)} 秒後說（時間相鄰，沒確認是在回這句）` : '你回');
+
+function hideLookupFiles(row) {
+  return { ...row, me: hideFileLabels(row.me), her: (row.her ?? []).map(hideFileLabels) };
+}
+
+export function createMemoryFor(auto, { groupLog: GROUP_LOG_FILE, privateRows, peopleOf, now = Date.now, rank, freshChat:readFresh, here = () => null, getPlaces = () => ({}), prefetch = () => true, restart = () => 0 }) {
   
   async function render({ rec, recallTalk, recallChat }, { q, who, day, priv, only, t0, talkPart, lookup }) {
     const parts = [], terms = queryTerms(q);
+    
+    
+    let friend = null;
+    if (lookup.group && !priv && !lookup.onlyRoom && lookup.speaker && !looksOwner(who)) {
+      try { friend = peopleOf().only(who); } catch { /* 公開版省略內部註記 */ }
+      lookup.friend = friend;
+      
+      lookup.says = (says) => Boolean(friend) && mention(says, friend.find, Infinity) !== '';
+      lookup.about = (text) => lookup.says([text]);
+    }
+    
+    const told = (says, max) => (friend ? mention(says, friend.find, max, terms) : '');
     let memories = [];
     const ago = (src) => { const a = agoOf(src, t0); return a ? `，${a}` : ''; };
     const cq = cleanQuery(q);
@@ -482,7 +603,9 @@ export function createMemoryFor(auto, { groupLog: GROUP_LOG_FILE, privateRows, p
       
       const line = (r) => {
         const raw = t.sourceFor(r);
-        const at = Date.parse(r.at), me = r.kind === 'say' ? hitExcerpt(r.me, terms, 120) : '', her = hitExcerpt((r.her ?? []).join(' '), terms, 120);
+        const at = Date.parse(r.at), mine = r.kind === 'say' ? told([r.me], 120) : '', hers = told(r.her ?? [], 120);
+        if (lookup.about && !mine && !hers) return '';
+        const me = r.kind === 'say' ? mine || hitExcerpt(r.me, terms, 120) : '', her = hers || hitExcerpt((r.her ?? []).join(' '), terms, 120);
         const line = `[${daysAgo(at, t0)} ${hm(at)}] ${r.kind === 'say' ? `星夢：${me} / ` : ''}我：${her}`;
         lookup.inspect?.({ channel: 'dm', at, me: r.kind === 'say' ? String(r.me ?? '') : '', her: (r.her ?? []).join(' ') });
         if (r.source) lookup.used.set(r.source, line);
@@ -490,7 +613,11 @@ export function createMemoryFor(auto, { groupLog: GROUP_LOG_FILE, privateRows, p
         return line;
       };
       const range = t.windowed && t.pool ? `那段時間（${hm(t.first)}～${hm(t.last)}；一天算到隔天早上 ${NIGHT_TAIL} 點）私訊共 ${t.pool} 輪，` : '';
-      if (t.ranked) talkPart.push(`私訊原話（${range}${rankLabel(t, '輪')}）：\n${t.rows.map(line).join('\n')}`);
+      if (lookup.about) {
+        
+        const about = (!t.terms || (t.ranked && !t.lexOnly) ? t.rows : []).map(line).filter(Boolean);
+        if (about.length) talkPart.push(`私訊原話（只列提到${friend.name}的）：\n${about.join('\n')}`);
+      } else if (t.ranked) talkPart.push(`私訊原話（${range}${rankLabel(t, '輪')}）：\n${t.rows.map(line).join('\n')}`);
       else if (t.windowed && t.pool && (priv || !t.terms)) talkPart.push(`私訊原話（${range}${t.terms ? '沒有一輪對上要找的字' : '沒寫要找什麼字'}。那段時間分成這幾段，括號裡是星夢在那段說的幾句；要看哪一段，把那段裡的字寫進 query 再查）：\n${t.segs.map((s) => `- ${hm(s.from)}～${hm(s.to).slice(6)}：${s.rounds} 輪${s.quotes.length ? `（「${s.quotes.join('」「')}」）` : ''}`).join('\n')}\n那段時間最後幾輪：\n${t.rows.map(line).join('\n')}`);
       else if (t.windowed && !t.pool && priv) talkPart.push(`私訊原話：那段時間（${hm(t.around.from)}～${hm(t.around.to)}）沒有私訊${t.around.before ? `；在那之前最後一輪是 ${hm(t.around.before)}` : ''}${t.around.after ? `，之後第一輪是 ${hm(t.around.after)}` : ''}。`);
       else if (!t.windowed && !t.terms && t.rows.length) talkPart.push(`私訊原話（新的在前）：\n${t.rows.map(line).join('\n')}`);
@@ -499,7 +626,14 @@ export function createMemoryFor(auto, { groupLog: GROUP_LOG_FILE, privateRows, p
     const f = (who || day || q) && only !== 'dm' ? await recallChat(talkDbFile(GROUP_LOG_FILE), { who, date: day, query: q, limit: 10 }) : null;
     const cards = rec.confirm(memories);
     const corrected = correctedAnswers(talkDbFile(GROUP_LOG_FILE), new Set([...memories, ...cards]), lookup.near);
+    
+    if (lookup.originRoom) {
+      const room=lookup.originRoom;
+      lookup.corrected=r=>r?.room===room && corrected(r);
+      for (const r of f?.rows ?? []) if (r.origin && lookup.corrected(r)) r.origin.corrected=true;
+    }
     const names = lookup.place || f?.windowed || f?.ranked || f?.bad ? '' : [who, q].filter(Boolean).join(' ');
+    const shown = new Set(); 
     const said = only === 'dm' ? '' : String(peopleSaid(talkDbFile(GROUP_LOG_FILE), names, { now: t0 }) ?? '').trim();
     if (f?.range?.total) {
       const current = lookup.here?.room;
@@ -514,7 +648,8 @@ export function createMemoryFor(auto, { groupLog: GROUP_LOG_FILE, privateRows, p
       lookup.inspect?.({ channel: 'group', at: r.at, place: r.place, speaker: r.speaker, text: r.text });
       const ref = memoryRef('group', r.place, r.at, r.speaker, r.text);
       const reply = r.reply && hitExcerpt(r.reply, terms, 120);
-      const label = r.estimated ? `你 ${Math.round((r.replyAt-r.at)/1000)} 秒後說（時間相鄰，沒確認是在回這句）` : '你回';
+      const label = replyLabel(r);
+      shown.add(r.at);
       r = { ...r, text: hitExcerpt(r.text, terms, reply ? 80 : 200) };
       const head = (r.unknownRoom ? '（群號不明）' : '') + chatLine(r).replace(/^\[/, `[${daysAgo(r.at, t0)} `);
       const line = head + (reply ? ` / ${label}：${reply}` : r.standalone ? '（你說過，沒有確認是在回誰）' : '') +
@@ -524,17 +659,31 @@ export function createMemoryFor(auto, { groupLog: GROUP_LOG_FILE, privateRows, p
       const card = answer && cards.find(c => c.src === r.source.src && c.doc === r.source.doc);
       const continued = card && card.text.includes('（接著）');
       if (!continued && answer && reply?.includes(answer)) lookup.used.set(r.source, line);
+      const ranked=f.judged && !f.lexOnly && f.ranked && !r.unknownRoom && !corrected(r);
+      const claim=r.origin ?? r.attribution;
+      
+      const valid=()=>!claim.corrected && here()?.room===r.room && restart(r.room,lookup.here.place)<=claim.at && claim.valid();
+      
+      const reconcile=check=>{ if (check(r)) claim.corrected=true; };
       lookup.hits.push({ channel: 'group', ref, at: r.at, place: r.place, room: r.room, speaker: r.speaker, mine: Boolean(r.mine), line, text: r.text,
+        ...(claim && { claim:{term:claim.term,at:claim.at,valid,reconcile} }), ...(r.origin && {origin:valid}),
         reply, estimated:r.estimated, matched: !!card && !continued,
-        ranked: f.judged && !f.lexOnly && f.ranked && !r.unknownRoom && !corrected(r) });
+        get ranked() { return ranked && !claim?.corrected && !r.correction?.(); } });
       return line;
     }).join('\n')}`); }
+    
+    if (f?.recent && !f.windowed) {
+      const last = f.recent.filter((r) => !shown.has(r.at)).slice(0, FRIEND_TALKS);
+      if (last.length) parts.push(`你跟${friend.name}在群裡最近說過的（新的在前${last.every((r) => friend.uid && r.uid) ? '' : '；沒有帳號可核對的是按顯示名找的，可能是同名的別人'}）：\n${last.map(tagV).map((r) => `${chatLine({ ...r, text: hitExcerpt(r.text, [], 80) }).replace(/^\[/, `[${daysAgo(r.at, t0)} `)} / ${replyLabel(r)}：${hitExcerpt(r.reply, [], 120)}`).join('\n')}`);
+    }
     if (!priv) parts.push(...talkPart);
     const extra = cards.map((c) => {
       
       if (lookup.publicOnly || lookup.group) c = { ...c, text: hideStickerNotes(c.text), ...(c.doc && {doc:hideStickerNotes(c.doc)}) };
+      const about = lookup.about && /^(?:對話|前幾天的事) /.test(c.src);
+      const text = about ? told([c.doc ?? c.text], 160) : hitExcerpt(c.text, terms, c.text.includes('（接著）') ? Math.max(300,c.text.length) : 300);
+      if (about && !text) return '';
       lookup.inspect?.({ channel: 'card', src: c.src, at: c.recordedAt, text: c.doc ?? c.text });
-      const text = hitExcerpt(c.text, terms, c.text.includes('（接著）') ? Math.max(300,c.text.length) : 300);
       const recorded = c.revision ? `（${c.revision}）` : c.recordedAt ? `（最初記下於 ${clockStamp(new Date(c.recordedAt)).slice(0, 16)}，沒有改寫紀錄）` : '';
       const line = `- [${c.src}${ago(c.src)}] ${recorded}${text}`;
       for (const [ref, raw] of lookup.used) {
@@ -544,7 +693,7 @@ export function createMemoryFor(auto, { groupLog: GROUP_LOG_FILE, privateRows, p
       }
       lookup.hits.push({ channel: 'card', ref: memoryRef('card', c.src, c.recordedAt, c.text), src: c.src, at: c.recordedAt, text, line, ranked: !c.via && !c.exact });
       return line;
-    });
+    }).filter(Boolean);
     if (extra.length) parts.push(`翻到的記憶：\n${extra.join('\n')}`);
     
     
@@ -571,7 +720,9 @@ export function createMemoryFor(auto, { groupLog: GROUP_LOG_FILE, privateRows, p
     const who = String(person ?? '').trim(), input = String(query ?? '').trim();
     const current = rec !== auto && here(), onlyRoom = hint?.onlyRoom;
     if (onlyRoom && (!prefetch() || !current?.place || current.room !== onlyRoom || /私訊|私讯|私信|私聊|私下/.test(input))) return '';
-    const { query: q, place: requested, speaker } = lookupGroup(talkDbFile(GROUP_LOG_FILE), input, who);
+    
+    const member = (w) => { try { return peopleOf().named(w); } catch { return true; } };
+    const { query: q, place: requested, speaker } = lookupGroup(talkDbFile(GROUP_LOG_FILE), input, who, member);
     const place = onlyRoom ? current.place : requested;
     const day = String(date ?? '').trim() || queryDate(q);
     const only = /私訊|私讯|私聊|私下/.test(q) ? (/群/.test(q) ? '' : 'dm') : /群[裡里組组]|群聊/.test(q) ? 'group' : '';
@@ -589,8 +740,13 @@ export function createMemoryFor(auto, { groupLog: GROUP_LOG_FILE, privateRows, p
     const local = aliases?.slice() ?? (current ? memoryPlaces(current.place, places, rows, current.room) : []);
     if (current?.room && (!place || current.room === targetRoom) && !local.includes(current.place)) local.push(current.place);
     const lookup = { group: rec !== auto, publicOnly, only: onlyRoom ? 'group' : only, onlyRoom, place, aliases, local, rows, places, here:current, targetRoom,
-      selfRoom: place ? targetRoom : current?.room, tagV, speaker, inspect, near: [], used: new Map(), duplicates: new Map(), hits: [] };
+      selfRoom: place ? targetRoom : current?.room, tagV, speaker, member, inspect, near: [], used: new Map(), duplicates: new Map(), hits: [] };
     if (only !== 'dm') lookup.pairs = memoryPairs(rows, places);
+    if (isRoom(current?.room) && !publicOnly && !priv && !onlyRoom && !speaker && !hint && !/私信|[別别]群|其他群|隔壁群/u.test(q) &&
+        (!place || targetRoom===current.room)) {
+      lookup.originRoom=current.room;
+      lookup.originSince=restart(current.room,current.place);
+    }
     const explicit = /(?:我|你|自己|汀晚)(?:說|说|講|讲|答|回|承認)/.test(q);
     if (lookup.group && speaker && !/私訊|私讯|私聊|私下/.test(q) && local.length &&
         (!place || local.includes(current?.place))) {
@@ -601,12 +757,16 @@ export function createMemoryFor(auto, { groupLog: GROUP_LOG_FILE, privateRows, p
       rec: onlyRoom ? { cards: async () => [], confirm: () => [] } : { cards: (text, opts) => rec.cards(text, { ...opts, lookup, wikiQuery: q }), confirm: cards => rec.confirm?.(cards, lookup) ?? cards },
       
       recallTalk: async (original, opts) => {
-        const rows = lookup.group ? sharedTalk(original).map((r, i) => ({ ...r, sourceIndex: i })) : publicOnly ? withoutStickerNotes(original) : original;
+        const input = lookup.about ? original.map(hideLookupFiles) : original;
+        let rows = lookup.group ? sharedTalk(input).map((r, i) => ({ ...r, sourceIndex: i })) : publicOnly ? withoutStickerNotes(original) : original;
+        
+        if (lookup.about) rows = dropWrong(rows).filter((r) => lookup.says([r.kind === 'say' ? r.me : '', ...(r.her ?? [])]));
         const found = await recallTalk(rows, { ...opts, now: t0, rank, lookup });
         return { ...found, sourceFor: r => lookup.group ? original[r.sourceIndex] : r };
       },
       recallChat: (db, opts) => recallChat(db, { ...opts, now: t0, rank, lookup }),
     }, { q, who, day, priv, only: lookup.only, t0, talkPart, lookup });
+    if (lookup.originRoom && here()?.room!==lookup.originRoom) return '';
     
     const parts = lookup.parts;
     let result = full;
@@ -630,9 +790,15 @@ export function createMemoryFor(auto, { groupLog: GROUP_LOG_FILE, privateRows, p
         if (h.reply) h.reply = hideAttachments(h.reply);
       }
     }
+    if (result.length>MAI.memChars) {
+      const cut=result.lastIndexOf('\n',MAI.memChars);
+      result=cut>0 ? result.slice(0,cut) : result.slice(0,MAI.memChars);
+    }
+    const lost=new Set(lookup.hits.filter(h=>h.claim && !h.claim.valid()).map(h=>h.line));
+    if (lost.size) result=result.split('\n').filter(line=>!lost.has(line)).join('\n');
     if (report) {
       const lines = new Set(result.slice(0, MAI.memChars).split('\n'));
-      report(lookup.hits.filter(h => lines.has(h.line)).sort((a, b) => result.indexOf(a.line) - result.indexOf(b.line)), lookup.person ?? null);
+      report(lookup.hits.filter(h => lines.has(h.line)).sort((a, b) => result.indexOf(a.line) - result.indexOf(b.line)), lookup.person ?? null,lookup.corrected);
     }
     return result;
   };
@@ -819,7 +985,15 @@ export function startHer({ port = HER_PORT, log = (...a) => console.log('[汀晚
   
   
   let dmPick = null;
-  const habitsFor = (chat, place = '') => Promise.race([pickHabits(chat, { own: learnedIn(place) }), after(EXPRESSIONS.waitMs, [])]).catch(() => []); 
+  
+  const styleForTurn = () => personaFit(replySystem(undefined, !isOn('mech:script')).split('\n').slice(1).join('\n'));
+  const selectStyle = frame => styleForTurn()(frame);
+  
+  const compatibleIn = place => {
+    const fit=styleForTurn();
+    return learnedIn(place).filter(r=>fit.allow(r.style));
+  };
+  const habitsFor = (chat, place = '') => Promise.race([pickHabits(chat, { own: learnedIn(place), allow:styleForTurn().allow }), after(EXPRESSIONS.waitMs, [])]).catch(() => []); 
   
   
   const usedOf = (lines) => usedHints(spoken15(lines), [...NET_SLANG, ...catchPhrases(), '是吧']); 
@@ -828,7 +1002,7 @@ export function startHer({ port = HER_PORT, log = (...a) => console.log('[汀晚
   const realSamples = (chat, explicitFirst = false) => {
     if (!isOn('mech:voice')) return [];
     const lines = sampleLines(chat, 3);
-    return samplePairs(lines.join(' '), { top: lines.length ? 8 : 0, random: lines.length ? 2 : 10, explicitFirst, avoid: chat });
+    return samplePairs(lines.join(' '), { top: lines.length ? 8 : 0, random: lines.length ? 2 : 10, explicitFirst, avoid: chat, allow:styleForTurn().allow });
   };
   
   const groupRealSamples = chat => realSamples(chat, true);
@@ -844,7 +1018,8 @@ export function startHer({ port = HER_PORT, log = (...a) => console.log('[汀晚
     
     try {
       const lines = sampleLines(chat, 4);
-      const got = lines.length ? [...await learner().similar(lines, { n: 6 }), ...learner().sample(8)] : learner().sample(14);
+      const fit=styleForTurn(), allow=text=>fit.allow(bare(text));
+      const got = lines.length ? [...await learner().similar(lines, { n: 6, allow }), ...learner().sample(8, Math.random, allow)] : learner().sample(14, Math.random, allow);
       const items = [...new Set(got.filter((p) => p.before?.length && bare(p.before.at(-1).text) && bare(p.reply)).map((p) => `「${bare(p.before.at(-1).text).slice(0, 40)}」→「${bare(p.reply)}」`))];
       if (source) for (const item of items) source.add(item);
       return items;
@@ -855,7 +1030,9 @@ export function startHer({ port = HER_PORT, log = (...a) => console.log('[汀晚
   
   const habitsNear = async (analysis, rows = null) => {
     if (!analysis || !isOn('mech:habits')) return [];
-    let pool = readExpressions();
+    const fit=styleForTurn(), compatible=r=>fit.allow(r.style);
+    if (rows) rows=rows.filter(compatible);
+    let pool = rows || readExpressions().filter(compatible);
     if (rows) { const since = Date.now() - LIVE.nowMs; pool = rows.filter((r) => Number(r.heard) >= 2 || Number(r.last_at) > since); if (pool.length < 20) pool = [...new Set([...pool, ...rows.slice(0, 50)])]; }
     return nearHabits(analysis, withoutCorrected(pool)).catch(() => []); 
   };
@@ -873,7 +1050,7 @@ export function startHer({ port = HER_PORT, log = (...a) => console.log('[汀晚
     const [recall, habits] = await Promise.all([p ? Promise.race([p, after(3000, '')]) : '', habitsFor(chat)]);
     
     
-    return { chat, recall: [recall, isOn('mech:memory') ? peopleSaid(talkDbFile(GROUP_LOG_FILE), said) : ''].filter(Boolean).join('\n'), known: tradesToday(), habits, who: '星夢', target: said, phrases: somePhrases(), used, samples: [...await sampleBotSamples(chat), ...realSamples(chat)], ...(asIs ? { asIs: true } : {}) }; 
+    return { chat, recall: [recall, isOn('mech:memory') ? peopleSaid(talkDbFile(GROUP_LOG_FILE), said) : ''].filter(Boolean).join('\n'), known: tradesToday(), habits, who: '星夢', target: said, phrases: somePhrases(undefined,{allow:styleForTurn().allow}), used, samples: [...await sampleBotSamples(chat), ...realSamples(chat)], ...(asIs ? { asIs: true } : {}) }; 
   };
   
   
@@ -915,7 +1092,7 @@ export function startHer({ port = HER_PORT, log = (...a) => console.log('[汀晚
       const samples = await pickSamples(room, base.target, [], chat, { rows, words: base.target, legacy: true });
       return { ...base, samples, sampleSource: () => 'room', ...send };
     }
-    return { ...base, phrases: learnedIn(place).length >= LIVE.own ? [] : somePhrases(), samples: [...await sampleBotSamples(chat), ...realSamples(chat)], ...send };
+    return { ...base, phrases: compatibleIn(place).length >= LIVE.own ? [] : somePhrases(undefined,{allow:styleForTurn().allow}), samples: [...await sampleBotSamples(chat), ...realSamples(chat)], ...send };
   };
   
   const archNow = () => (isOn('arch:classic') ? '' : 'mai');
@@ -937,7 +1114,7 @@ export function startHer({ port = HER_PORT, log = (...a) => console.log('[汀晚
     const chat = [privateRecent(privateRows(0), 15), ...earlier.map(one).filter(Boolean).map((x) => `星夢：${x}`), said ? `星夢：${said}` : ''].filter(Boolean).join('\n');
     
     const timed = [privateRecent(privateRows(0), 15, { times: true, gaps: true }), ...earlier.map(one).filter(Boolean).map((x) => `星夢：${x}`), said ? `星夢：${said}` : ''].filter(Boolean).join('\n');
-    return { chat: timed, who: '星夢', target: said, known: tradesToday(), phrases: somePhrases(), used: usedOf(privateRecent(privateRows(0), 60)), lessons: lessonsFor(chat, said, { picked }).map(lessonLine) /* 公開版省略內部註記 */, habits: await habitsNear(analysis) /* 公開版省略內部註記 */, samples: withoutAvoid([...await sampleBotSamples(chat), ...realSamples(chat)]) };
+    return { chat: timed, who: '星夢', target: said, known: tradesToday(), phrases: somePhrases(undefined,{allow:styleForTurn().allow}), used: usedOf(privateRecent(privateRows(0), 60)), lessons: lessonsFor(chat, said, { picked }).map(lessonLine) /* 公開版省略內部註記 */, habits: await habitsNear(analysis) /* 公開版省略內部註記 */, samples: withoutAvoid([...await sampleBotSamples(chat), ...realSamples(chat)]) };
   };
   
   
@@ -963,10 +1140,12 @@ export function startHer({ port = HER_PORT, log = (...a) => console.log('[汀晚
       base.retorts = group.retorts(rows);
     }
     if (isQQGroup(group.turnRoom())) return { ...base, samples: [] };
-    const learned = learnedIn(place); 
-    return { ...base, phrases: learned.length >= LIVE.own ? [] : somePhrases(), habits: await habitsNear(analysis, learned) /* 公開版省略內部註記 */, samples: withoutAvoid([...await sampleBotSamples(chat), ...realSamples(chat)]) };
+    const learned = compatibleIn(place); 
+    return { ...base, phrases: learned.length >= LIVE.own ? [] : somePhrases(undefined,{allow:styleForTurn().allow}), habits: await habitsNear(analysis, learned) /* 公開版省略內部註記 */, samples: withoutAvoid([...await sampleBotSamples(chat), ...realSamples(chat)]) };
   };
-  const memoryFor = createMemoryFor(auto, { groupLog: GROUP_LOG_FILE, privateRows, peopleOf, freshChat,
+  
+  const groupSince=(room,place)=>Math.max(0,...memoryPlaces(place,group.state.places ?? {},[],room).map(p=>restartOf(p)));
+  const memoryFor = createMemoryFor(auto, { groupLog: GROUP_LOG_FILE, privateRows, peopleOf, freshChat, restart:groupSince,
     getPlaces: () => readJson(GROUP_STATE_FILE, {}).places, here: () => group.turnTo(), prefetch: frame });
   
   const pastOf = (...a) => (isOn('mech:boardsift') ? pastFactsSifted(...a) : pastFacts(...a));
@@ -993,13 +1172,28 @@ export function startHer({ port = HER_PORT, log = (...a) => console.log('[汀晚
   const sharedDoc = docTool([PIC_DIR]);
   const conversations = createConversationFacts({ rows: () => readGroupLog(GROUP_LOG_FILE), enabled: at => isOn('mech:ownerboard', undefined, at),
     readDoc: args => sharedDoc.execute(args, { resultChars: MIND.resultChars, displayName: SHARED_DOC }) });
-  const pickSamples = createGroupSamples({ isOn, noLearn, log, onlyRoom: isQQGroup, seed: seedGroupSamples });
+  const pickSamples = createGroupSamples({ isOn, noLearn, log, onlyRoom: isQQGroup, seed: seedGroupSamples, styleForTurn });
   
   
+  
+  function groupEpisode({visible}) {
+    const room=group.turnRoom()
+    if (!room || !knowing() || !isOn('mech:associate') || noLearn(room)) return ''
+    return acquaintances.remember({room,lines:group.episodeBatch(),rows:readGroupLog(GROUP_LOG_FILE),visible})
+  }
+  
+  function privateEpisode({said,visible,eventKey}) {
+    if (!knowing() || !isOn('mech:associate')) return ''
+    return acquaintances.remember({eventKey,dm:privateRows(Date.now()-30*86400000),said,visible})
+  }
   const snap = snapshotKeeper({ read: accountsReader(), trades: () => tradesToday() });
   const gmind = createMind({ tidy: dropThen /* 公開版省略內部註記 */, wordOnce: () => true, dailyChat: true, moodObserver, turnAsk:mediaTurn, quoteCheck:()=>group.quoteCheck(), see: roomViews(roomPolicy(() => group),officialViews),
     conversations, pastCheck, ownerLine: (room, id, details) => group.ownerLine(room, id, details),
     originLine: (room, line, relation) => group.originLine(room, line, relation),
+    episode: groupEpisode, selectStyle,
+    selfEvidence:createGroupSelfEvidence({getGroup:()=>group,logFile:GROUP_LOG_FILE,dir:BRIDGE_DIR,
+      enabled:room=>knowing() && isOn('mech:associate') && !noLearn(room) && !restNow(home?.state ?? {}),
+      restart:groupSince}),
     groupAudience: (room, checkName) => group.groupAudience(room, checkName),
     echoes: (room, lines) => group.echoes(room, lines),
     replyLinks: (room, lines) => isQQGroup(room) && !noLearn(room) && isOn('mech:learn') && isOn('mech:qqrsi') ? group.replyLinks(room, lines) : [],
@@ -1009,6 +1203,7 @@ export function startHer({ port = HER_PORT, log = (...a) => console.log('[汀晚
     ownerEvent: (room, before, current) => isOn('mech:memory') && isOn('mech:ownerrecent') && room === group.turnRoom() ? earlierTalk.ownerEvent(room, before, current) : null,
     eventStats: room => isQQGroup(room) && room === group.turnRoom() && !noLearn(room) && isOn('mech:learn') && isOn('mech:qqrsi'),
     resume: createResume(), groupSongs: () => group.songs, songState: (room, proof) => room ? singLine({ room, proof, history: r => songHistory(group, r) }) : '',
+    unsentSong: room => unsentSongs({ room, history: r => group.songHistory?.(r, false) }), 
     
     mediaStatus: async kind => kind === 'song' ? singAvailability() : await speakReady({ timeoutMs: 500 }) ? '合成就緒' : '未確認合成就緒',
     selectSamples: pickSamples,
@@ -1103,7 +1298,7 @@ ${c.recent(30)}
     
     alarms: () => alarmsFact(readJson(STATE_FILE, {})) + '要休息用 rest，給休息到幾點或休息幾分鐘（跟鬧鐘無關），時間到程式會再拿群裡的話給你看。' + elsewhereFacts({ actsFile: ACTS_FILE }) + tradesToday() /* 公開版省略內部註記 */ + au.line('群組'),
     
-    gate: async (draft, shown, recent, own, others, room) => (!isQQGroup(room) && isOn('mech:mouth') && await mouthSay(draft, recent, { group: true })) || (isOn('mech:gate') && isOn('mech:script') ? exitCheck(draft, shown, { group: true, room, recent, own, others }) : draft) /* 公開版省略內部註記 */,
+    gate: async (draft, shown, recent, own, others, room) => (!isQQGroup(room) && isOn('mech:mouth') && await mouthSay(draft, recent, { group: true, selectStyle:styleForTurn() })) || (isOn('mech:gate') && isOn('mech:script') ? exitCheck(draft, shown, { group: true, room, recent, own, others }) : draft) /* 公開版省略內部註記 */,
     guideNote: () => (!isQQGroup(group.turnRoom()) && isOn('mech:mouth') ? MOUTH_FACT : ''), 
     layered: () => isOn('mech:layers') && isOn('mech:planner'), 
   });
@@ -1111,7 +1306,8 @@ ${c.recent(30)}
   let home = null;
   
   const knowing = () => frame() && isOn('mech:acquaintances');
-  acquaintances = createAcquaintances({ dir: BRIDGE_DIR, enabled: knowing, resting: () => Boolean(restNow(home?.state ?? {})),
+  acquaintances = createAcquaintances({ dir: BRIDGE_DIR, paced: true, requireKey: true, enabled: knowing,
+    reload: () => ({ rows:readGroupLog(GROUP_LOG_FILE), dm:jsonRows(TALK_FILE), places:group.state.places }), resting: () => Boolean(restNow(home?.state ?? {})),
     ask: askModel, persona: () => replySystem(undefined, !isOn('mech:script')), usage: u => noteUsage(BRIDGE_DIR, Date.now(), u), log });
   let tools = [];
   
@@ -1123,6 +1319,7 @@ ${c.recent(30)}
   const backupHome = (reason) => snapshotIfChanged({ reason }).then((r) => { if (!r.ok) console.warn('[汀晚] 她的家快照沒存成：', r.error); else if (!r.skipped) console.log(`[汀晚] 她的家存了一版快照：${r.version}（${r.files} 個檔）`); });
   setTimeout(() => backupHome('開起來'), 60_000).unref?.();
   setInterval(() => backupHome('每小時'), BACKUP.everyMs).unref?.();
+  const resultKeeper = createResultKeeper({ log, enabled: () => isOn('mech:learn') && isOn('mech:qqrsi') }); 
   
   
   
@@ -1140,9 +1337,9 @@ ${c.recent(30)}
   const ownerTalk = createOwnerTalk(() => isOn('mech:ownertalk'));
   
   const dmGroupBoard = () => { try { const rows = readGroupLog(GROUP_LOG_FILE), t = Date.now(); return [ownerTalk(rows, t), groupThread(rows, t)].filter(Boolean).join('\n'); } catch { return ''; } };
-  const dmOpts = { layered: () => isOn('mech:layers'), draftSay: () => isOn('mech:draft') /* 公開版省略內部註記 */, speakFrame: dmFrame, turnAsk:mediaTurn, see:officialViews, wordOnce: () => true, arch: archNow, chatLines: (n) => privateRecent(privateRows(0), n, { times: true, gaps: true }) /* 公開版省略內部註記 */, maiFrame: dmMaiFrame, memory: memoryFor(auto), pending: async (kind, said = '') => [String(home?.restNote?.() ?? '').trim(), pendingLines(), kind === 'user' && isOn('mech:prebybit') ? await snap.text() : '' /* 公開版省略內部註記 */, dmGroupBoard() /* 公開版省略內部註記 */, isOn('mech:quiz') ? lessonFacts(said) : '' /* 公開版省略內部註記 */, kind === 'user' ? await dmFacts(said) : '' /* 公開版省略內部註記 */, kind === 'user' && isOn('mech:lexicon') ? boardLex({ lines: [said] }) : '' /* 公開版省略內部註記 */, kind === 'user' && isOn('mech:meme') ? (await dmBoardMeme(said.split('\n'))).trim() : '' /* 公開版省略內部註記 */, isOn('mech:ownerday') ? ownerDays.text() : '' /* 公開版省略內部註記 */, notebookFacts(kind, said)].filter(Boolean).join('\n\n') /* 公開版省略內部註記 */, handExtra: notebookTools, acting: () => isOn('mech:hijack'), script: () => isOn('mech:script') /* 公開版省略內部註記 */, net: () => glossed(pickNet(3)) /* 公開版省略內部註記 */, opening: (o) => openingText({ heard: dmHeard(o.heard), who: '星夢', event: o.kind === 'user' ? '' : o.text }), onAct: (name, _args, text) => { if (MOOD_FEEL.tools.includes(name)) feelFrom(String(text ?? '').slice(0, 600), true); }, tools: () => [...tools, ...dmOnly, ...desk.tools(), ...mc.tools(), ...au.tools()], helper, mood: () => (isOn('mech:mood') ? moodLine() : '') /* 公開版省略內部註記 */, clock: () => lastRestText(home?.state), chatNote: () => [planLine(), pendingLines() /* 公開版省略內部註記 */, singLine(), au.line() /* 公開版省略內部註記 */, au.notes() /* 公開版省略內部註記 */, groupNewsLine(GROUP_LOG_FILE, lastUsed('group_log')), ownerSaid(readGroupLog(GROUP_LOG_FILE)) /* 公開版省略內部註記 */, groupThread(readGroupLog(GROUP_LOG_FILE)), groupTalkLine(), todayLine(ACTS_FILE), tradesToday() /* 公開版省略內部註記 */, digestLine(), spaced() ? `（${SPACE_FACT}）` : '' /* 公開版省略內部註記 */].filter(Boolean).join('\n'), afterTool: triggers.afterTool, beforeEnd: triggers.beforeEnd, claim: (words, heard, used, think, o) => (isOn('mech:claim') ? claimCheck(words, heard, used, { think, ...o, resting: Boolean(restNow(readJson(STATE_FILE, {}))) }) : ''), planner: () => isOn('mech:planner'), guide: (t) => [privateGuide(t), privateGuide(t) && isOn('mech:mouth') ? MOUTH_FACT : ''].filter(Boolean).join('\n\n'), gate: async (draft, heard) => (isOn('mech:mouth') && await mouthSay(draft, gateRecent(heard))) || (isOn('mech:gate') && isOn('mech:script') ? exitCheck(draft, heard, { recent: gateRecent(heard), looseTalk: true }) : draft) /* 公開版省略內部註記 */, onLate: (text) => home?.tell(text).catch((err) => log('小弟回報沒叫醒她', String(err?.message ?? err).slice(0, 120))), log, contextFile: CONTEXT.dm /* 公開版省略內部註記 */ };
+  const dmOpts = { layered: () => isOn('mech:layers'), draftSay: () => isOn('mech:draft') /* 公開版省略內部註記 */, speakFrame: dmFrame, turnAsk:mediaTurn, see:officialViews, wordOnce: () => true, arch: archNow, chatLines: (n) => privateRecent(privateRows(0), n, { times: true, gaps: true }) /* 公開版省略內部註記 */, maiFrame: dmMaiFrame, memory: memoryFor(auto), pending: async (kind, said = '') => [String(home?.restNote?.() ?? '').trim(), pendingLines(), kind === 'user' && isOn('mech:prebybit') ? await snap.text() : '' /* 公開版省略內部註記 */, dmGroupBoard() /* 公開版省略內部註記 */, isOn('mech:quiz') ? lessonFacts(said) : '' /* 公開版省略內部註記 */, kind === 'user' ? await dmFacts(said) : '' /* 公開版省略內部註記 */, kind === 'user' && isOn('mech:lexicon') ? boardLex({ lines: [said] }) : '' /* 公開版省略內部註記 */, kind === 'user' && isOn('mech:meme') ? (await dmBoardMeme(said.split('\n'))).trim() : '' /* 公開版省略內部註記 */, isOn('mech:ownerday') ? ownerDays.text() : '' /* 公開版省略內部註記 */, notebookFacts(kind, said)].filter(Boolean).join('\n\n') /* 公開版省略內部註記 */, handExtra: notebookTools, acting: () => isOn('mech:hijack'), script: () => isOn('mech:script') /* 公開版省略內部註記 */, net: () => glossed(pickNet(3)) /* 公開版省略內部註記 */, opening: (o) => openingText({ heard: dmHeard(o.heard), who: '星夢', event: o.kind === 'user' ? '' : o.text }), onAct: (name, _args, text) => { if (MOOD_FEEL.tools.includes(name)) feelFrom(String(text ?? '').slice(0, 600), true); }, tools: () => [...tools, ...dmOnly, ...desk.tools(), ...mc.tools(), ...au.tools()], helper, mood: () => (isOn('mech:mood') ? moodLine() : '') /* 公開版省略內部註記 */, clock: () => lastRestText(home?.state), chatNote: () => [planLine(), pendingLines() /* 公開版省略內部註記 */, singLine(), au.line() /* 公開版省略內部註記 */, au.notes() /* 公開版省略內部註記 */, groupNewsLine(GROUP_LOG_FILE, lastUsed('group_log')), ownerSaid(readGroupLog(GROUP_LOG_FILE)) /* 公開版省略內部註記 */, groupThread(readGroupLog(GROUP_LOG_FILE)), groupTalkLine(), todayLine(ACTS_FILE), tradesToday() /* 公開版省略內部註記 */, digestLine(), spaced() ? `（${SPACE_FACT}）` : '' /* 公開版省略內部註記 */].filter(Boolean).join('\n'), afterTool: triggers.afterTool, beforeEnd: triggers.beforeEnd, claim: (words, heard, used, think, o) => (isOn('mech:claim') ? claimCheck(words, heard, used, { think, ...o, resting: Boolean(restNow(readJson(STATE_FILE, {}))) }) : ''), planner: () => isOn('mech:planner'), guide: (t) => [privateGuide(t), privateGuide(t) && isOn('mech:mouth') ? MOUTH_FACT : ''].filter(Boolean).join('\n\n'), gate: async (draft, heard) => (isOn('mech:mouth') && await mouthSay(draft, gateRecent(heard), { selectStyle:styleForTurn() })) || (isOn('mech:gate') && isOn('mech:script') ? exitCheck(draft, heard, { recent: gateRecent(heard), looseTalk: true }) : draft) /* 公開版省略內部註記 */, onLate: (text) => home?.tell(text).catch((err) => log('小弟回報沒叫醒她', String(err?.message ?? err).slice(0, 120))), log, contextFile: CONTEXT.dm /* 公開版省略內部註記 */ };
   
-  const mind = createMind({ ...dmOpts, ownerImpression: acquaintances.owner, dailyChat: true, lastVia: () => home?.state.lastVia, moodObserver, conversations, pastCheck, songState: () => singLine({ dmOnly: true }), resume: createResume(planLine),
+  const mind = createMind({ ...dmOpts, episode: privateEpisode, selectStyle, ownerImpression: acquaintances.owner, dailyChat: true, lastVia: () => home?.state.lastVia, moodObserver, conversations, pastCheck, songState: () => singLine({ dmOnly: true }), resume: createResume(planLine),
     restState: () => {
       const active = restNow(home?.state);
       return { until: active?.until, forced: active?.forced, last: lastRestText(home?.state) };
@@ -1165,7 +1362,7 @@ ${c.recent(30)}
     const base = { chat, group: true, who: said?.[1] ?? '', target: said?.[2] ?? '' };
     const mode = isOn('mech:asis') && isOn('mech:draft') && isOn('mech:dodge') ? speakMode(note, used, []) : 'reword';
     if (mode !== 'reword') return { ...base, ...(mode === 'pick' ? { pick: true } : { asIs: true }) };
-    return { ...base, recall: '', habits: await habitsFor(chat), phrases: somePhrases(), used, samples: [...await sampleBotSamples(chat), ...realSamples(chat)] };
+    return { ...base, recall: '', habits: await habitsFor(chat), phrases: somePhrases(undefined,{allow:styleForTurn().allow}), used, samples: [...await sampleBotSamples(chat), ...realSamples(chat)] };
   };
   const mmind = createMind({ allowedTool: name => name === 'au', ...MEET_SPEAK /* 公開版省略內部註記 */, spoke: (t) => Boolean(meetingHeard(t)), layered: () => isOn('mech:layers'), speakFrame: meetingFrame, oneBeat: () => oneBeatRound(), acting: () => isOn('mech:hijack'), script: () => isOn('mech:script'), net: () => glossed(pickNet(3)), opening: (o) => openingText(o.heard ? { heard: o.heard, before: heardBefore(meeting.rows(), o.heard, 3) } : { event: o.text }), eventsFile: path.join(path.dirname(EVENTS_FILE), 'au-meeting-events.jsonl'), clock: () => lastRestText(readJson(STATE_FILE, {})), openingFile: '', tools: () => au.tools('開會'), history: () => meeting.history(setting('groupRecentChars')), chatKind: () => true, planner: () => isOn('mech:planner'), think: GROUP_THINK, audience: '遊戲裡的人', heardOf: (t) => meetingHeard(t), onAct: (name, _args, text) => { if (MOOD_FEEL.tools.includes(name)) feelFrom(String(text ?? '').slice(0, 600), true); }, log });
   meeting = createAuMeeting({ mind: mmind, say: (t) => au.say(t), currentFacts: () => au.meetingStatus(), log });
@@ -1281,7 +1478,7 @@ ${c.recent(30)}
     
     
     
-    if (!lean && !text.startsWith('（語音頻道')) { try { const like = similarText(await learner().similar([text], { toward: true, place: LEARN.dmPlace, must: true }), true, LEARN.who, `以下是程式從 ${LEARN.who} 的歷史範例選出的參考資料，與這一輪的來訊分開。`); if (like) hint += `\n\n${like}`; } catch (err) { log('小雨的接話沒附成', String(err?.message ?? err).slice(0, 120)); } }
+    if (!lean && !text.startsWith('（語音頻道')) { try { const like = similarText(await learner().similar([text], { toward: true, place: LEARN.dmPlace, must: true, allow:styleForTurn().allow }), true, LEARN.who, `以下是程式從 ${LEARN.who} 的歷史範例選出的參考資料，與這一輪的來訊分開。`); if (like) hint += `\n\n${like}`; } catch (err) { log('小雨的接話沒附成', String(err?.message ?? err).slice(0, 120)); } }
     const via = viaOf(body.via);
     hint += missed;
     if (!text.startsWith('（語音頻道')) hint += viaNote(via); 
@@ -1294,7 +1491,7 @@ ${c.recent(30)}
     
     
     if (felt) await Promise.race([felt, after(FEEL.waitMs)]);
-    try { r = await home.say(said, { hint, via, ticket, recentPhoto, ...qqAccount(via, body.account), plain: !body.inVoice && !received && !missed, inVoice: Boolean(body.inVoice), onSay: (t, quote, extra) => { if (!extra?.face) spoke.push(t); out.post(t, quote, extra); } }); } catch (err) { r = { ok: false, said: 0, note: String(err?.message ?? err).slice(0, 200) }; }
+    try { r = await home.say(said, { hint, via, ticket, recentPhoto, ...(validKey(body.eventKey) && {eventKey:body.eventKey}), ...qqAccount(via, body.account), plain: !body.inVoice && !received && !missed && !body.unconfirmed && !body.forwarded && !body.photoMissing, inVoice: Boolean(body.inVoice), onSay: (t, quote, extra) => { if (!extra?.face) spoke.push(t); out.post(t, quote, extra); } }); } catch (err) { r = { ok: false, said: 0, note: String(err?.message ?? err).slice(0, 200) }; }
     await out.done();
     line({ type: 'done', ...r });
     res.end();
@@ -1334,7 +1531,10 @@ ${c.recent(30)}
     const text = note ? `${String(body.text ?? '').slice(0, Math.max(0, GROUP_LINE_MAX - note.length))}${note}` : body.text;
     const uid = uidOf(body.uid); 
     body.speaker = heardName(body.speaker); 
-    send(res, 200, group.hear({ speaker: body.speaker, publicEntries:body.publicEntries, to: body.to, files: pics, quotedFiles: quoted, quotedPhotoMissing: body.quotedPhotoMissing === true, photoMissing: body.photoMissing === true, recentPhoto:photoRecall.receive(body,pics), text, messageId: body.messageId, called: body.called === true, owner: body.owner === true /* 公開版省略內部註記 */, quotedSelf: body.quotedSelf === true, quotedRoom: body.quotedRoom, quotedAccount: body.quotedAccount === true, quotedId: body.quotedId /* 公開版省略內部註記 */, hasFiles: Boolean(body.images?.length || body.missed?.length || note), room: body.room, place: body.place, uid, bot: body.bot === true, sourceText: String(body.sourceText ?? ''), viaSelf: body.viaSelf === true /* 公開版省略內部註記 */ }));
+    
+    const authored = body.authored === undefined ? undefined :
+      (!note || String(body.text ?? '').length + note.length <= GROUP_LINE_MAX) ? body.authored : [];
+    send(res, 200, group.hear({ authored, unconfirmed: body.unconfirmed === true || body.forwarded === true, wanSingle: body.wanSingle === true, wanDirected: body.wanDirected === true, speaker: body.speaker, publicEntries:body.publicEntries, mentionedOther: body.mentionedOther === true, to: body.to, files: pics, quotedFiles: quoted, quotedPhotoMissing: body.quotedPhotoMissing === true, photoMissing: body.photoMissing === true, recentPhoto:photoRecall.receive(body,pics), text, messageId: body.messageId, called: body.called === true, owner: body.owner === true /* 公開版省略內部註記 */, quotedSelf: body.quotedSelf === true, quotedRoom: body.quotedRoom, quotedAccount: body.quotedAccount === true, quotedId: body.quotedId /* 公開版省略內部註記 */, hasFiles: Boolean(body.images?.length || body.missed?.length || note), room: body.room, place: body.place, uid, bot: body.bot === true, sourceText: String(body.sourceText ?? ''), viaSelf: body.viaSelf === true /* 公開版省略內部註記 */ }));
     try { peopleOf().hear({ name: String(body.speaker ?? ''), uid, place: body.place ?? '', called: body.called === true, text: body.text }); } catch (err) { groupRunLog('人沒記成', String(err?.message ?? err).slice(0, 120)); }
     
     try { noteSpeech(body.speaker, text); } catch (err) { groupRunLog('說話的樣子沒記成', String(err?.message ?? err).slice(0, 120)); }
@@ -1469,6 +1669,7 @@ ${c.recent(30)}
       if (isOn('mech:digest')) digest.tick().catch((err) => log('群組整理沒做成', String(err?.message ?? err).slice(0, 160))); 
       if (isOn('mech:ownertoday') && isOn('mech:ownerday')) ownerDays.todayTick(privateWindowStart(privateRows(0), MAI.privateLines, { gaps: true })).catch((err) => log('今天稍早的私訊沒整理成', String(err?.message ?? err).slice(0, 160))); 
       if (isOn('mech:ownerday')) ownerDays.tick().catch((err) => log('星夢跟她之間的事沒整理成', String(err?.message ?? err).slice(0, 160))); 
+      resultKeeper.tick();
       if (isOn('mech:digest')) digest.toneTick().catch((err) => log('群組語氣沒整理成', String(err?.message ?? err).slice(0, 160))); 
       
     }, 60_000);

@@ -1,9 +1,9 @@
 
+import { quoteText } from './paths.js'
 import { plainLines } from './group.js'
 import { otherAddress } from './group-focus.js'
 
 const ttl = 15 * 60_000
-const clean = text => String(text ?? '').replace(/\s+/g,' ').trim()
 const eligible = l => /^qq:\d+$/.test(l.room) && l.owner === true && !l.viaSelf && !l.quotedAccount && !l.idle && !otherAddress(l)
 
 
@@ -25,7 +25,7 @@ function published(line, entries, typed) {
   }
   if (!/私訊|私信|私聊|私下|私讯/.test(typed)) return []
   return [...typed.matchAll(/「([^「」\n]{1,200})」|“([^“”\n]{1,200})”|"([^"\n]{1,200})"/gu)]
-    .filter(m=>line.text.includes(m[0])).map(m=>({text:clean(m[1]||m[2]||m[3])}))
+    .filter(m=>line.text.includes(m[0])).map(m=>({text:quoteText(m[1]||m[2]||m[3])}))
 }
 
 
@@ -33,7 +33,7 @@ function matches(entries, rows, at) {
   const index = new Map()
   
   function add(role, text, stamp) {
-    const time = Date.parse(stamp), key = clean(text)
+    const time = Date.parse(stamp), key = quoteText(text)
     if (!key || !Number.isFinite(time) || time > at || /（他傳了|[\\/]pics[\\/]/i.test(key)) return
     if (!index.has(key)) index.set(key,[])
     index.get(key).push({role,time})
@@ -49,7 +49,7 @@ function matches(entries, rows, at) {
     for (let j=i;j<entries.length;j++) {
       const q = entries[j]
       if (!q.text || q.cut || q.role === 'other') break
-      key += (key ? ' ' : '') + q.text
+      key += (key ? ' ' : '') + quoteText(q.text)
       const options = index.get(key)?.filter(x=>entries.slice(i,j+1).every(e=>
         (!e.role || e.role===x.role) && (!e.at || Math.abs(x.time-e.at)<=90_000)))
       if (options?.length) best={options,i,j,long:key.replace(/[^\p{L}\p{N}]/gu,'').length>=8}

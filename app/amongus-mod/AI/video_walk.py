@@ -5,11 +5,16 @@
 # 神經網路的輸入請遊戲裡的模組算（walk_inputs：跟她玩的時候同一套尋路、同一套量牆的距離、同一段前方路線）。其他人、屍體、通風口、殺人冷卻影片裡量不到；
 
 # play_wanwan.py 照著填。前方路線（路線上每 0.5 格一個點、共 10 個，離腳底的位移）放在 AHEAD 起的 20 格（她有目標時本來是空的任務格），模型檔也記著。
-# 用法（在 AI 資料夾裡）：python video_walk.py inputs     → 要先開 Skeld 自由練習（open-map.ps1 Skeld，play_wanwan.py 開著當身體）
-#                        python video_walk.py train [輪數]
+# 用法（在 AI 資料夾裡）：python video_walk.py inputs        → 只列出還沒算的影片，不連遊戲、不寫檔
+#                        python video_walk.py inputs --add  → 請模組算輸入、加進 walk-human。要先開 Skeld 自由練習（open-map.ps1 Skeld，play_wanwan.py 開著），
+#                                                              而且她的身體（src/au.js）要先關：模組的入口同時只收一條連線，連上去會把她擠掉
+#                        python video_walk.py train [輪數]  → 最好的那一版存進新的一輪資料夾（models\runs\walk-human-v2-<時間>\），不碰既有的模型檔（safe_write.py）。
+#                                                              從 INIT（線上在用的 walk-v1.pt）接著練：剛用 train_wanwan.py 練好的在它自己的資料夾裡，要先換上線才接得到
 #                        python video_walk.py selftest
 import csv
 import glob
+import hashlib
+import io
 import json
 import os
 import socket
@@ -17,10 +22,12 @@ import sys
 
 import numpy as np
 
+from safe_write import finish, keep_best, new_file, new_run
+
 VIDEOS = r'D:\wanwan\amongus\videos'
 CACHE = r'D:\wanwan\amongus\walk-human'
-INIT = r'D:\wanwan\amongus\models\walk-v1.pt'
-OUT = r'D:\wanwan\amongus\models\walk-human-v2.pt'
+INIT = r'D:\wanwan\amongus\models\walk-v1.pt'            # 從這個檔接著練（只讀）
+LIVE = r'D:\wanwan\amongus\models\walk-human-v2.pt'      # 既有的那一版；訓練不寫這個檔
 SKIP = {'67I9T8_ZNjI'}          # #38 是 #39 重複上傳
 MAP = 'Skeld'
 SURE = 0.45                     # video_where.py：分數到這個才算知道在哪
@@ -165,16 +172,65 @@ def assemble(d, rows, offset):
     return X, Y, ok
 
 
-# 每部影片請模組算輸入，存成 CACHE\<影片>.npz；回傳 None
-def inputs():
+# 還沒算輸入的影片（有 .where.csv、不在 SKIP、CACHE 裡還沒有）；回傳影片代號的清單
+def pending():
+    vids = [os.path.basename(p)[:-len('.where.csv')] for p in sorted(glob.glob(os.path.join(VIDEOS, '*.where.csv')))]
+    return [v for v in vids if v not in SKIP and not os.path.exists(os.path.join(CACHE, v + '.npz'))]
+
+
+BODY_QUERY = "@(Get-CimInstance Win32_Process -Filter \"Name='node.exe'\")"  # 這台機器上所有的 node 行程
+# 有讀不到命令列、而且還在跑的 node 行程＝判斷不了；有一個是 src/au.js（不分大小寫、斜線反斜線都算，路徑中間的 ./ 和重複的斜線先收掉）＝開著；
+# 命令列裡有 au.js 這個檔名、卻看不出是不是 src 底下那一個（在 src 資料夾裡跑 node au.js、路徑裡有 ..）＝判斷不了，不能當成沒開；都不是＝沒開。
+
+
+
+# 剛好正在結束的 node 也讀不到命令列，再問一次就已經不在了，不算（電腦忙的時候不管它的話，八成都查不出來）
+BODY_JUDGE = (r"$c = @($p | Where-Object { $_.CommandLine } | ForEach-Object { $s = ($_.CommandLine -replace '\x22', '') -replace '\\', '/'; "
+              r"while ($s -match '/\./|//') { $s = $s -replace '/\./', '/' -replace '//', '/' }; $s }); "
+              r"if ($p | Where-Object { -not $_.CommandLine -and (Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue) }) { 'BODY-UNKNOWN' } "
+              r"elseif ($c | Where-Object { $_ -match '(^|[/\s=:])src/au\.js($|[\s/])' }) { 'BODY-ON' } "
+              r"elseif ($c | Where-Object { $_ -match '(^|[^\w.\-])au\.js(?!\w|\.\w)' }) { 'BODY-UNKNOWN' } else { 'BODY-OFF' }")
+
+
+# 她在 Among Us 的身體（src/au.js）現在的狀態：'on' 開著｜'off' 確定沒開｜'unknown' 查不出來。
+# 判斷在 PowerShell 裡做完、只回一個固定的英文字，這邊用位元組收：行程的命令列常有中文，整串傳回來在這台機器上會解碼失敗。
+# processes 是 PowerShell 的行程清單（檢查用的時候換成假的）
+def body_state(processes=BODY_QUERY):
+    import subprocess
+    ask = f"$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; $p = {processes}; {BODY_JUDGE}"
+    try:
+        r = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', ask], capture_output=True, timeout=60)
+        if r.returncode == 0 and not r.stderr.strip():
+            return {b'BODY-ON': 'on', b'BODY-OFF': 'off'}.get(r.stdout.strip(), 'unknown')
+    except Exception:
+        pass
+    return 'unknown'
+
+
+# 她的身體是不是開著；查不出來也當成開著（寧可不跑）。回傳布林
+def body_running():
+    return body_state() != 'off'
+
+
+# 每部還沒算的影片請模組算輸入，存成 CACHE\<影片>.npz（已經有的不重算、不覆蓋）。add 是 False（預設）只列出來：
+# 不連遊戲、不寫檔——連上去會擠掉她的身體，多算一部訓練資料就多一部。回傳 None
+def inputs(add=False):
+    if not add:
+        todo = pending()
+        print(f'{CACHE} 現在有 {len(glob.glob(os.path.join(CACHE, "*.npz")))} 部；還沒算的有 {len(todo)} 部（沒有連遊戲、沒有寫檔）：', ' '.join(todo))
+        print('確定要把它們加進走路的訓練資料，先關掉她的身體、開好專用的 Skeld 自由練習，再跑：python video_walk.py inputs --add')
+        return
+    todo = pending()
+    if not todo:
+        print('沒有還沒算的影片，不用連遊戲。')
+        return
+    if body_running():
+        raise SystemExit('她在 Among Us 的身體（src/au.js）開著，或查不出來有沒有開著：模組的入口同時只收一條連線，連上去會把她擠掉。先把她的身體關掉，在專用的自由練習裡再跑。')
     os.makedirs(CACHE, exist_ok=True)
     sock = socket.create_connection(('127.0.0.1', 6970), timeout=600)
     link = (sock, sock.makefile('r', encoding='utf-8'))
-    for path in sorted(glob.glob(os.path.join(VIDEOS, '*.where.csv'))):
-        vid = os.path.basename(path)[:-len('.where.csv')]
+    for vid in todo:
         out = os.path.join(CACHE, vid + '.npz')
-        if vid in SKIP or os.path.exists(out):
-            continue
         d = prepare(vid)
         m = d['moving']
         pts = [[*map(float, d['p'][i]), *map(float, d['p'][d['goal'][i]])] for i in m]
@@ -184,7 +240,11 @@ def inputs():
             rows += r['rows']
             offset = np.array(r['offset'], np.float32)
         X, Y, ok = assemble(d, rows, offset)
-        np.savez_compressed(out, X=X, Y=Y, ok=ok, t=d['t'][m], p=d['p'][m])
+        try:
+            with new_file(out, binary=True) as f:  # 整個寫完才出現；算到一半停掉不留半個快取檔
+                np.savez_compressed(f, X=X, Y=Y, ok=ok, t=d['t'][m], p=d['p'][m])
+        except FileExistsError:  # 另一個程序同時算好了同一部：留它的，不蓋
+            pass
         print(f'{vid}：在走 {len(m)} 幀，可當答案 {ok.sum()}（{ok.mean():.0%}）；鏡頭比身體偏 {r["camera"]}、腳底偏 {r["offset"]}', flush=True)
     sock.close()
 
@@ -230,7 +290,8 @@ def score(model, games):
     return float(torch.nn.functional.mse_loss(pred, y)), all_right(pred.numpy(), y.numpy())
 
 
-# 訓練：從 walk-v1 接著練（它已經會照路線走、不撞牆），留兩部影片考試，考試誤差最低的那一版存到 OUT（連同 ZERO、AHEAD）
+# 訓練：從 walk-v1 接著練（它已經會照路線走、不撞牆），留兩部影片考試，考試誤差最低的那一版存進新的一輪資料夾（連同 ZERO、AHEAD；不碰 LIVE）。
+# 每一輪都是從 INIT 重新開始，不是接著上一輪練；沒有比 INIT 好的版本就不會存出權重
 def train(epochs):
     import torch
     from nn.model import LSTMModel
@@ -246,16 +307,22 @@ def train(epochs):
     print(f'照尋路的方向直直走（腳本老師的走法）跟真人一樣：{follow_path(Xv, Yv):.1%}', flush=True)
 
     model = LSTMModel()
-    model.load_state_dict(torch.load(INIT, map_location='cpu'))
+    with open(INIT, 'rb') as f:
+        init = f.read()
+    init_sha256 = hashlib.sha256(init).hexdigest()  # 記的是真的載進來的這一份；練到一半線上的檔被換掉也不會記錯
+    model.load_state_dict(torch.load(io.BytesIO(init), map_location='cpu'))
     vl, va = score(model, val)
-    print(f'walk-v1（腳本老師教的）：考試誤差 {vl:.4f} 方向全對 {va:.1%}', flush=True)
+    print(f'walk-v1（腳本老師教的）：考試誤差 {vl:.4f} 方向全對 {va:.1%}；從 {INIT}（{init_sha256[:12]}）接著練', flush=True)
 
     X, Y, S = build(tr)
     X, Y, S = torch.from_numpy(X), torch.from_numpy(Y), torch.from_numpy(S)
     win = torch.arange(WINDOW)
     opt = torch.optim.Adam(model.parameters(), lr=0.0002)
     crit = torch.nn.MSELoss()
+    run = new_run('walk-human-v2')
+    out = os.path.join(run, os.path.basename(LIVE))
     best = vl
+    kept = None  # 這一輪最好的那版存在哪個檔（別的程式開著正式的檔名時，會存在備用檔名）
     for epoch in range(epochs):
         model.train()
         idx = S[torch.randperm(len(S))]
@@ -274,9 +341,14 @@ def train(epochs):
         mark = ''
         if vl < best:
             best = vl
-            torch.save({'state': model.state_dict(), 'zero': ZERO, 'ahead': AHEAD}, OUT)
+            # 先寫進這一輪資料夾裡一個新的暫存檔，寫完才換上去：存到一半停掉不會弄壞這一輪前一個最好的版本
+            kept = keep_best(out, lambda tmp: torch.save({'state': model.state_dict(), 'zero': ZERO, 'ahead': AHEAD}, tmp))
             mark = ' ← 存了'
         print(f'第 {epoch + 1} 輪 訓練誤差 {tl / len(idx):.4f} 方向全對 {hit / len(idx):.1%}｜考試誤差 {vl:.4f} 方向全對 {va:.1%}{mark}', flush=True)
+    saved = kept is not None
+    finish(run, kind='walk-human-v2', saved=saved, file=os.path.basename(kept) if saved else None, epochs=epochs, best_val_loss=best if saved else None, init=INIT, init_sha256=init_sha256, videos=sorted(data))
+    print(f'這一輪最好的那版存在 {kept}。' if saved else f'這一輪沒有比起點（{INIT}）好的版本，沒有產生候選權重（{run}）。',
+          f'既有的 {LIVE} 和線上在用的模型都沒有動；要不要換上線由主人決定。', flush=True)
 
 
 # 自己檢查：鏡頭落後的修正、答案的方向、停下來和目標、繞路判斷；回傳 None（錯了丟 AssertionError）
@@ -311,10 +383,10 @@ def selftest():
 if __name__ == '__main__':
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     if sys.argv[1:2] == ['inputs']:
-        inputs()
+        inputs(sys.argv[2:3] == ['--add'])
     elif sys.argv[1:2] == ['train']:
         train(int(sys.argv[2]) if len(sys.argv) > 2 else 10)
     elif sys.argv[1:2] == ['selftest']:
         selftest()
     else:
-        print('用法：python video_walk.py inputs ｜ train [輪數] ｜ selftest')
+        print('用法：python video_walk.py inputs [--add] ｜ train [輪數] ｜ selftest')

@@ -13,6 +13,8 @@ import sys
 import cv2
 import numpy as np
 
+from safe_write import TIME_SLACK, evenly, frame_rate, fresh, new_file, retrieve, time_gap
+
 MAPS_DIR = r'D:\wanwan\amongus\maps'
 MAPS = ('Skeld', 'Polus', 'MiraHq', 'Airship', 'Fungle')
 SMALL = 4                     # 影片縮小幾倍（120 px／格 → 30 px／格）
@@ -75,14 +77,17 @@ def room_at(mp, x, y):
 
 # 找一部影片每一幀的位置；存 .where.csv，回傳 (有找的幀數, 跟丟重找的次數)
 def run(video, fps=5.0):
+    base = os.path.splitext(video)[0]
+    out = fresh(base + '.where.csv')  # 已經找過的不覆蓋：走路的訓練資料和數值訓練都讀它
     cv2.setNumThreads(1)
     maps = {n: load_map(n) for n in MAPS}
-    base = os.path.splitext(video)[0]
     with open(base + '.csv', encoding='utf-8') as f:
-        alive = [float(r['rep_n']) > 0.5 for r in csv.DictReader(f)]
+        scanned = list(csv.DictReader(f))
+    evenly(base + '.csv', [float(r['t']) for r in scanned], fps)
+    alive = [float(r['rep_n']) > 0.5 for r in scanned]
     cap = cv2.VideoCapture(video)
-    src = cap.get(cv2.CAP_PROP_FPS)
-    rows, i, k, nxt = [], 0, 0, 0.0
+    src = frame_rate(cap, video)
+    rows, i, k, nxt, off = [], 0, 0, 0.0, 0.0  # off：下面的 t 跟影片自己的時間最多差幾秒
     seg, gone, mp, last, found, relost = [], 99, None, None, 0, 0
     while cap.grab():
         t = i / src
@@ -90,7 +95,9 @@ def run(video, fps=5.0):
         if t < nxt:
             continue
         nxt += 1 / fps
+        off = max(off, time_gap(cap, t))
         if k >= len(alive):
+            k += 1  # 影片還有畫面，主掃描那份卻沒有下一列了
             break
         if not alive[k]:
             gone += 1
@@ -100,7 +107,7 @@ def run(video, fps=5.0):
         if gone >= 5 * fps:  # 新的一段：重新決定地圖
             seg, mp, last = [], None, None
         gone = 0
-        _, img = cap.retrieve()
+        img = retrieve(cap, video)
         e, m = frame_edges(img)
         if mp is None:
             seg.append((e, m))
@@ -117,7 +124,11 @@ def run(video, fps=5.0):
         rows.append([round(t, 2), mp['map'], round(x, 2), round(y, 2), round(score, 3)])
         found += 1
         k += 1
-    with open(base + '.where.csv', 'w', newline='', encoding='utf-8') as f:
+    if len(rows) < len(alive) or off > TIME_SLACK:  # 影片比 .csv 短，或時間對不上（既有的 68 部兩邊列數都一樣）
+        raise SystemExit(f'{video} 只讀到 {len(rows)}／{len(alive)} 幀，時間最多差 {off:.1f} 秒：影片打不開、壞了、中間掉了一段，或讀到一半停了。沒有存檔；確定影片沒問題再重跑。')
+    if k > len(alive):
+        raise SystemExit(f'{base}.csv 只有 {len(alive)} 列，影片還沒完：主掃描沒掃完。沒有存檔；把它移到別的資料夾、用 video_scan.py scan 重掃再跑。')
+    with new_file(out, newline='') as f:
         w = csv.writer(f)
         w.writerow(['t', 'map', 'x', 'y', 'score'])
         w.writerows(rows)

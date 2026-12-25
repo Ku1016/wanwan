@@ -40,6 +40,7 @@ public partial class NeuroPlugin : BasePlugin
         AddComponent<something>();
         AddComponent<Neuro.Teacher.TeacherAutoStart>();
         AddComponent<Neuro.Goals.GoalServer>();
-        AddComponent<Neuro.Goals.Vitals>(); // 汀晚的心電圖（F2），只給主人看
+        try { AddComponent<Neuro.Goals.Vitals>(); Info("[面板] 遊戲面板掛上了"); } // 汀晚的遊戲面板（F2），只給主人看；工作台靠這一行認有沒有掛上
+        catch (System.Exception e) { Error($"[面板] 遊戲面板沒掛上，其他功能照常：{e}"); } // 掛不上不能讓 Load 停在半路：v2.865 那次後面的游標圖因此沒載
     }
 }

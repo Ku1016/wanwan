@@ -206,6 +206,17 @@ test('FR-28：看圖照腦給：Gemini 給影片和聲音本身（轉成小 mp4�
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('FR-28：群裡回覆一則當檔案傳的音檔，只給路徑、不附聲音（整首歌約 6 千詞元）；回覆語音、自己這則傳的照舊附', async () => {
+  const dir = tmp(), d = slash(dir);
+  for (const f of ['1-1.mp3', '1-2.mp3', '1-3.mp3']) fs.writeFileSync(path.join(dir, f), 'x');
+  const text = `[1] 甲（QQ・屋）（叫你）：（回覆 乙那則「[檔案：春雨.mp3]」）\n唱這首\n\n（他回覆的那則的圖：\n${d}/1-1.mp3）\n`
+    + `[2] 甲（QQ・屋）：（回覆 乙那則「[語音]」，那則有 1 個圖或檔）\n聽聽\n\n（他回覆的那則的圖：\n${d}/1-2.mp3）\n`
+    + `[3] 丙（QQ・屋）：[檔案：夏天.mp3]\n\n（傳了 1 個語音或音檔：\n${d}/1-3.mp3）`;
+  const got = await viewParts(text, { dir, run: fakeAv({ sec: 180 }).run, brain: 'Gemini', group: true, hear: async () => ({}) });
+  assert.deepEqual(got.filter((p) => p.media).map((p) => path.basename(p.media.file)), ['1-2.mp3', '1-3.mp3']);
+  assert.doesNotMatch(JSON.stringify(got), /1-1\.mp3/);
+});
+
 test('FR-28：送出前照腦換：一張張畫面給 Claude、Gemini 時打開，改問 DeepSeek 時換回一張拼圖（不送幾十張單張）；Claude 收不了影片聲音本身', async () => {
   const dir = tmp(), d = slash(dir);
   fs.writeFileSync(path.join(dir, '1-1.mp4'), 'x');

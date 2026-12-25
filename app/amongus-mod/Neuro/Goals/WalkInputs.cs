@@ -24,6 +24,7 @@ public static class WalkInputs
     {
         PlayerControl me = PlayerControl.LocalPlayer;
         if (!ShipStatus.Instance || !me || !PathfindingHandler.Instance) return GoalServer.Fail("不在一局裡");
+        if (!TutorialManager.InstanceExists) return GoalServer.Fail("只有自由練習能算走路輸入（會把角色瞬間移過去，真人局不做）");
         if (!req.TryGetProperty("points", out JsonElement points) || points.ValueKind != JsonValueKind.Array) return GoalServer.Fail("要給 points：[[x,y,目標x,目標y],…]");
 
         Vector3 home = me.transform.position;

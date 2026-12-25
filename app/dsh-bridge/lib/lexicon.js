@@ -17,10 +17,25 @@ export const LEXICON = { file: path.join(BRIDGE_DIR, 'lexicon.json'), termMin: 2
 const one = (s) => String(s ?? '').replace(/\s+/g, ' ').trim()
 const norm = (s) => toTw(one(s)).toLowerCase() 
 
+const pieces = (s) => [...new Set(String(s ?? '').split(/[,，、;；|｜]+/).map(one).filter(Boolean))]
+
+
+
+
 
 export function readLexicon(file = LEXICON.file) {
-  const d = readJson(file, {})
-  return Array.isArray(d.items) ? d.items.filter((e) => e && one(e.term) && Array.isArray(e.means) && e.means.length) : []
+  const d = readJson(file, {}), best = new Map(), keyOf = (e) => `${e.scope ?? ''}\n${norm(e.term)}`
+  const all = (Array.isArray(d.items) ? d.items : []).filter((e) => e && one(e.term) && Array.isArray(e.means) && e.means.length)
+    .flatMap((e) => {
+      
+      const terms = byOwner(e) && /[,、;；|｜]/u.test(e.term) ? pieces(e.term).filter((x) => [...x].length >= LEXICON.termMin) : []
+      return terms.length ? terms.map((term) => ({ ...e, term })) : [e]
+    })
+  for (const e of all) {
+    const old = best.get(keyOf(e))
+    if (!old || (byOwner(old) && (!byOwner(e) || (e.updated ?? 0) > (old.updated ?? 0)))) best.set(keyOf(e), e)
+  }
+  return all.filter((e) => !byOwner(e) || best.get(keyOf(e)) === e)
 }
 
 export const byOwner = (e) => e?.by === 'owner'
@@ -40,6 +55,7 @@ const mentions = (t, k) => (/^[a-z0-9]+$/.test(k) ? new RegExp(`(?<![a-z0-9])${k
 export function lexiconHits(text, entries) {
   const t = norm(text)
   return entries.filter((e) => mentions(t, norm(e.term))).sort((a, b) => b.term.length - a.term.length)
+    .filter((e, i, all) => !all.slice(0, i).some((x) => norm(x.term) !== norm(e.term) && norm(x.term).includes(norm(e.term)) && lexiconLine({ ...x, term: '' }) === lexiconLine({ ...e, term: '' })))
 }
 
 export const lexiconLine = (e) => `「${e.term}」＝${e.means.join('、')}${e.note ? `（${e.note}）` : ''}`
@@ -54,7 +70,15 @@ export function createLexiconHint({ file = LEXICON.file, now = () => Date.now() 
     const said = lines.map((l) => String(l ?? '').replace(/（[^（）]*）/g, ' ')).join('\n')
     if (!one(said)) return ''
     const all = readLexicon(file), t = now()
-    const hits = lexiconHits(said, effectiveLexicon(all, place)).filter((e) => !(t - (shown.get(`${place}｜${norm(e.term)}`) ?? -Infinity) < hint.repeatMs)).slice(0, LEXICON.show)
+    const meanings = new Set()
+    const hits = lexiconHits(said, effectiveLexicon(all, place)).filter((e) => !(t - (shown.get(`${place}｜${norm(e.term)}`) ?? -Infinity) < hint.repeatMs))
+      .filter(e => {
+        if (!byOwner(e)) return true
+        const key = lexiconLine({ ...e, term: '' })
+        if (meanings.has(key)) return false
+        meanings.add(key)
+        return true
+      }).slice(0, LEXICON.show)
     if (!hits.length) return ''
     for (const e of hits) { shown.set(`${place}｜${norm(e.term)}`, t); e.hits = (e.hits ?? 0) + 1; e.used = t }
     try { writeJson(file, { items: all }) } catch { /* 公開版省略內部註記 */ }
@@ -92,7 +116,7 @@ export function lexiconTool({ file = LEXICON.file, now = () => Date.now(), place
           return { ok: true, note: `拿掉了「${term}」。` }
         }
         if (n < LEXICON.termMin || n > LEXICON.term) return { ok: false, note: `term 要 ${LEXICON.termMin}～${LEXICON.term} 個字，「${term.slice(0, 30)}」是 ${n} 個字。` }
-        const means = [...new Set(String(args.means ?? '').split(/[,，、;；|｜]+/).map(one).filter(Boolean))]
+        const means = pieces(args.means)
         if (!means.length) return { ok: false, note: '還缺 means：這個詞對應誰、或是什麼意思（好幾個用逗號隔開）。' }
         if (means.length > LEXICON.means) return { ok: false, note: `means 最多 ${LEXICON.means} 個，你寫了 ${means.length} 個；多的寫進 note。` }
         const long = means.find((m) => [...m].length > LEXICON.meansChars)
@@ -111,23 +135,36 @@ export function lexiconTool({ file = LEXICON.file, now = () => Date.now(), place
 
 
 
+
 export function ownerAddLexicon({ term, means, note } = {}, { file = LEXICON.file, now = Date.now() } = {}) {
   if (![term, means, note ?? ''].every((x) => typeof x === 'string')) return { ok: false, note: '詞、對應、說明都要是文字。' } 
-  const t = one(term), n = [...t].length
-  if (n < LEXICON.termMin || n > LEXICON.term) return { ok: false, note: `詞要 ${LEXICON.termMin}～${LEXICON.term} 個字${t ? `，「${t.slice(0, 30)}」是 ${n} 個字` : ''}。` }
-  const list = [...new Set(String(means ?? '').split(/[,，、;；|｜]+/).map(one).filter(Boolean))]
+  
+  if ([...term.trim()].length > LEXICON.term) return { ok: false, note: `詞那一格最多 ${LEXICON.term} 個字（好幾個詞連逗號一起算），這次是 ${[...term.trim()].length} 個字。` }
+  const words = pieces(term), terms = words.length ? words : ['']
+  const fits = (t) => [...t].length >= LEXICON.termMin && [...t].length <= LEXICON.term
+  const misfit = (t) => `詞要 ${LEXICON.termMin}～${LEXICON.term} 個字${t ? `，「${t.slice(0, 30)}」是 ${[...t].length} 個字` : ''}。`
+  if (!terms.some(fits)) return { ok: false, note: terms.map(misfit).join('\n') }
+  const list = pieces(means)
   if (!list.length) return { ok: false, note: '還沒寫這個詞對應誰、或是什麼意思。' }
   if (list.length > LEXICON.means) return { ok: false, note: `對應的人或意思最多 ${LEXICON.means} 個（用逗號隔開），現在是 ${list.length} 個；多的寫進說明。` }
   const long = list.find((m) => [...m].length > LEXICON.meansChars)
   if (long) return { ok: false, note: `對應的人或意思每個 ${LEXICON.meansChars} 個字以內，「${long.slice(0, 20)}…」太長；解釋寫進說明。` }
   const say = one(note)
   if ([...say].length > LEXICON.note) return { ok: false, note: `說明 ${LEXICON.note} 個字以內，現在是 ${[...say].length} 個字。` }
-  const items = readLexicon(file), at = items.findIndex((e) => norm(e.term) === norm(t) && !(e.scope ?? '')), old = at >= 0 ? items[at] : null
-  if (old && !byOwner(old)) return { ok: false, note: `她自己已經記了 ${lexiconLine(old)}。她記的這裡不改，要改請她自己改。` }
-  if (!old && items.length >= LEXICON.max) return { ok: false, note: `詞表滿了（${LEXICON.max} 條），先刪掉幾條你加的。` }
-  const e = { term: t, means: list, note: say, scope: '', at: old?.at ?? now, updated: now, hits: old?.hits ?? 0, ...(old?.used ? { used: old.used } : {}), by: 'owner' }
-  writeJson(file, { items: old ? items.map((x, i) => (i === at ? e : x)) : [...items, e] })
-  return { ok: true, note: `${old ? `改好了（原本是 ${lexiconLine(old)}）` : '加了'}：${lexiconLine(e)}。有人說到這個詞時她就看得到，不用重開。` }
+  const items = readLexicon(file)
+  let ok = false
+  const notes = terms.map((t) => {
+    if (!fits(t)) return misfit(t)
+    const at = items.findIndex((e) => norm(e.term) === norm(t) && !(e.scope ?? '')), old = at >= 0 ? items[at] : null
+    if (old && !byOwner(old)) return `她自己已經記了 ${lexiconLine(old)}。她記的這裡不改，要改請她自己改。`
+    if (!old && items.length >= LEXICON.max) return `詞表滿了（${LEXICON.max} 條），先刪掉幾條你加的。`
+    const e = { term: t, means: list, note: say, scope: '', at: old?.at ?? now, updated: now, hits: old?.hits ?? 0, ...(old?.used ? { used: old.used } : {}), by: 'owner' }
+    items[old ? at : items.length] = e
+    ok = true
+    return `${old ? `改好了（原本是 ${lexiconLine(old)}）` : '加了'}：${lexiconLine(e)}。有人說到這個詞時她就看得到，不用重開。`
+  })
+  if (ok) writeJson(file, { items })
+  return { ok, note: notes.join('\n') }
 }
 
 

@@ -133,14 +133,15 @@ function carrySpeakers(text) {
 }
 
 
+
 function picHeads(text, dir, group = false) {
   const out = new Map()
-  let head = null, quoted = false, thread = false, block = false
+  let head = null, quoted = false, thread = false, block = false, song = false
   for (const line of String(text ?? '').split('\n')) {
     const m = PIC_HEAD.exec(line)
     
     if (group && !m && OTHER_HEAD.test(line)) { head = null; block = false }
-    if (m) { head = { id: m[1], name: pictureSpeaker(m[2]), to: /^（回覆 (.+?)那則/.exec(m[4])?.[1] ?? '' }; quoted = thread = false }
+    if (m) { head = { id: m[1], name: pictureSpeaker(m[2]), to: /^（回覆 (.+?)那則/.exec(m[4])?.[1] ?? '' }; quoted = thread = false; song = /^（回覆 .+?那則「\[檔案：[^\n]*」）/.test(m[4]) }
     if (!head) continue
     const body = m ? m[4] : line
     
@@ -159,7 +160,7 @@ function picHeads(text, dir, group = false) {
       const had = out.get(p)
       
       const clearer = group && !TIME_ID.test(head.id) && !thread && (had?.thread || (had?.quoted && !quoted))
-      if (!had || clearer || (TIME_ID.test(had.head.id) && !TIME_ID.test(head.id))) out.set(p, { head, quoted, thread, group })
+      if (!had || clearer || (TIME_ID.test(had.head.id) && !TIME_ID.test(head.id))) out.set(p, { head, quoted, thread, group, ...(song && quoted && { song }) })
     }
   }
   return out
@@ -377,7 +378,7 @@ export async function viewParts(text, { disabled = false, detailed = false, allo
     if (pos < 0) all.push(file)
     else if (pos < all.length - max) all.push(...all.splice(pos, 1))
   }
-  const sounds = nativeOn(brain, 'audio') ? hearPaths(text, dir).filter(permitted) : []
+  const sounds = nativeOn(brain, 'audio') ? hearPaths(text, dir).filter(p => permitted(p) && !owners.get(p)?.song) : []
   
   if (group && quoteBatch.length && all.length<max) {
     const extra = []

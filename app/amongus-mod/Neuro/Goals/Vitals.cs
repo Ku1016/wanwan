@@ -47,6 +47,7 @@ public sealed class Vitals : MonoBehaviour
         string Text(JsonElement e, string k) => Get(e, k).ValueKind == JsonValueKind.String ? Get(e, k).GetString() ?? "" : "";
         int Num(JsonElement e, string k) => Get(e, k).ValueKind == JsonValueKind.Number && Get(e, k).TryGetInt32(out var n) ? Mathf.Clamp(n, 0, 100) : 0;
         string Value(JsonElement e) => Text(e, "name") + "   " + Num(e, "v");
+        _last = -100; // 先讓舊畫面失效：拆到一半出錯時不畫新舊混在一起的數字，全部拆完才在最後重新標成可顯示
         _round = Text(hud, "round");
         _meeting = Text(hud, "mtg");
         _phase = Text(hud, "phase");
@@ -221,6 +222,10 @@ public sealed class Vitals : MonoBehaviour
         if (_font) Destroy(_font);
     }
 
+    // 面板內的座標換成螢幕上的矩形。要寫成 static、位置和比例明傳：寫成 OnGUI 裡的區域函式會同時抓 this 和 scale，
+    // 被編成帶閉包結構的
+    private static Rect Box(Rect at, float scale, float x, float y, float w, float h) => new(at.x + x * scale, at.y + y * scale, w * scale, h * scale);
+
     // 按視窗大小限制比例，拖曳後仍將整張卡留在可視範圍。
     private void OnGUI()
     {
@@ -234,9 +239,8 @@ public sealed class Vitals : MonoBehaviour
         _at.width = Width * scale;
         _at.height = height * scale;
         if (!_placed) { _at.x = Screen.width - _at.width - 12 * scale; _at.y = Screen.height * 0.18f; _placed = true; }
-        Rect Box(float x, float y, float w, float h) => new(_at.x + x * scale, _at.y + y * scale, w * scale, h * scale);
         Event ev = Event.current;
-        if (ev.type == EventType.MouseDown && ev.button == 0 && Box(0, 0, Width, Header).Contains(ev.mousePosition))
+        if (ev.type == EventType.MouseDown && ev.button == 0 && Box(_at, scale, 0, 0, Width, Header).Contains(ev.mousePosition))
         { _drag = true; _grab = ev.mousePosition - _at.position; ev.Use(); }
         else if (ev.type == EventType.MouseDrag && _drag) { _at.position = ev.mousePosition - _grab; ev.Use(); }
         else if (ev.type == EventType.MouseUp) _drag = false;
@@ -247,43 +251,43 @@ public sealed class Vitals : MonoBehaviour
         {
             if (age > 2.5f) GUI.color = new Color(1, 1, 1, 0.78f);
             GUI.Label(_at, "", _surface);
-            GUI.Label(Box(16, 18, 8, 8), "", age > 2.5f ? _rail : _dot);
-            GUI.Label(Box(32, 10, 40, 24), "汀晚", _title);
-            GUI.Label(Box(76, 11, 47, 22), "", _badge);
-            GUI.Label(Box(87, 11, 36, 22), _imp ? "內鬼" : "船員", _tag);
-            GUI.Label(Box(132, 10, 148, 24), _phase, _number);
-            GUI.Label(Box(16, 33, 264, 18), age > 2.5f ? $"等待更新 · {(int)age} 秒前" : _goal == "" ? (_phase == "待命" ? "等候下一個目標" : "對局狀態") : "目前目標  ·  " + _goal, _hint);
+            GUI.Label(Box(_at, scale, 16, 18, 8, 8), "", age > 2.5f ? _rail : _dot);
+            GUI.Label(Box(_at, scale, 32, 10, 40, 24), "汀晚", _title);
+            GUI.Label(Box(_at, scale, 76, 11, 47, 22), "", _badge);
+            GUI.Label(Box(_at, scale, 87, 11, 36, 22), _imp ? "內鬼" : "船員", _tag);
+            GUI.Label(Box(_at, scale, 132, 10, 148, 24), _phase, _number);
+            GUI.Label(Box(_at, scale, 16, 33, 264, 18), age > 2.5f ? $"等待更新 · {(int)age} 秒前" : _goal == "" ? (_phase == "待命" ? "等候下一個目標" : "對局狀態") : "目前目標  ·  " + _goal, _hint);
             float y = 57;
             for (int i = 0; i < 3; i++, y += 60)
             {
                 string label = i == 0 ? (_imp ? "怕被發現" : "害怕") : i == 1 ? "衝動" : "想做別的";
-                GUI.Label(Box(10, y, 276, 54), "", _card);
-                GUI.Label(Box(20, y + 3, 64, 20), label, _text);
-                GUI.Label(Box(84, y + 3, 32, 20), Points[i].ToString(), _number);
-                GUI.Label(Box(120, y + 4, 36, 20), "/ 100", _hint);
-                GUI.Label(Box(20, y + 25, 132, 3), "", _rail);
-                if (Points[i] > 0) GUI.Label(Box(20, y + 25, Math.Max(3f, 132 * Points[i] / 100f), 3), "", _bars[i]);
-                if (HasTrend[i]) GUI.Label(Box(164, y + 7, 110, Rows), "", _plots[i]);
-                GUI.Label(Box(20, y + 30, 254, 20), Reasons[i], _hint);
+                GUI.Label(Box(_at, scale, 10, y, 276, 54), "", _card);
+                GUI.Label(Box(_at, scale, 20, y + 3, 64, 20), label, _text);
+                GUI.Label(Box(_at, scale, 84, y + 3, 32, 20), Points[i].ToString(), _number);
+                GUI.Label(Box(_at, scale, 120, y + 4, 36, 20), "/ 100", _hint);
+                GUI.Label(Box(_at, scale, 20, y + 25, 132, 3), "", _rail);
+                if (Points[i] > 0) GUI.Label(Box(_at, scale, 20, y + 25, Math.Max(3f, 132 * Points[i] / 100f), 3), "", _bars[i]);
+                if (HasTrend[i]) GUI.Label(Box(_at, scale, 164, y + 7, 110, Rows), "", _plots[i]);
+                GUI.Label(Box(_at, scale, 20, y + 30, 254, 20), Reasons[i], _hint);
             }
-            GUI.Label(Box(16, y, 80, 21), "最懷疑", _hint);
-            GUI.Label(Box(96, y, 184, 21), _suspect, _number);
+            GUI.Label(Box(_at, scale, 16, y, 80, 21), "最懷疑", _hint);
+            GUI.Label(Box(_at, scale, 96, y, 184, 21), _suspect, _number);
             y += 26;
             if (_imp)
             {
-                GUI.Label(Box(16, y, 80, 21), "殺意", _hint);
-                GUI.Label(Box(96, y, 184, 21), _target, _number);
+                GUI.Label(Box(_at, scale, 16, y, 80, 21), "殺意", _hint);
+                GUI.Label(Box(_at, scale, 96, y, 184, 21), _target, _number);
                 y += 26;
             }
             if (_model)
             {
-                GUI.Label(Box(16, y, 264, 22), "實況估計  ·  下一秒按鍵機率", _hint);
+                GUI.Label(Box(_at, scale, 16, y, 264, 22), "實況估計  ·  下一秒按鍵機率", _hint);
                 y += 26;
-                if (Estimates.Count == 0) GUI.Label(Box(16, y, 264, 20), "—", _text);
+                if (Estimates.Count == 0) GUI.Label(Box(_at, scale, 16, y, 264, 20), "—", _text);
                 for (int i = 0; i < Estimates.Count; i++)
-                    GUI.Label(Box(16 + i % 3 * 90, y + i / 3 * 20, 88, 20), Estimates[i], _text);
+                    GUI.Label(Box(_at, scale, 16 + i % 3 * 90, y + i / 3 * 20, 88, 20), Estimates[i], _text);
             }
-            GUI.Label(Box(16, height - 30, 264, 18), HasTrend[0] ? "近 2 分鐘走勢   ·   F2 顯示 / 隱藏   ·   拖曳標題" : "F2 顯示 / 隱藏     拖曳標題移動", _hint);
+            GUI.Label(Box(_at, scale, 16, height - 30, 264, 18), HasTrend[0] ? "近 2 分鐘走勢   ·   F2 顯示 / 隱藏   ·   拖曳標題" : "F2 顯示 / 隱藏     拖曳標題移動", _hint);
         }
         finally { GUI.color = saved; }
     }

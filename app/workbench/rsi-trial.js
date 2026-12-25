@@ -1,4 +1,5 @@
 
+
 import { EVENT_GAP, eventTopics } from '../dsh-bridge/lib/owner-event.js';
 import { batchRooms } from '../dsh-bridge/lib/rooms.js';
 import { deliveredPairs } from '../dsh-bridge/lib/room-pairs.js';
@@ -308,7 +309,7 @@ function answerCounts() {
 }
 
 
-export function compareOrder({room, rounds, outbox, rows, lessons=[], receipts=[], queued, now=Date.now()}) {
+export function compareOrder({room, rounds, outbox, rows, lessons=[], receipts=[], queued, now=Date.now(), each}) {
   const models = new Map(), past = [], used = new Set();
   const map = batchRooms(outbox);
   const here = rows.filter(r=>r.room===room && Date.parse(r.at)<now);
@@ -342,6 +343,7 @@ export function compareOrder({room, rounds, outbox, rows, lessons=[], receipts=[
     group.first += Number(first>0);
     group.after += Number(Math.min(first,next)>0);
     if (w.rsi.接續) group.priority++;
+    each?.(r.batches,{swap:Number(first>next),first:Number(first>0),after:Number(Math.min(first,next)>0)});
     const actual = r.batches.flatMap(id=>speech.get(id) ?? []);
     if (!actual.length || r.at<start) { group.missing++; continue; }
     if (actual.some(x=>now-x.at<span)) { group.checking++; continue; }
@@ -389,7 +391,7 @@ function interval(k,n) {
 }
 
 
-export function comparisonRow(x, data) {
+export function comparisonRow(x, data, kept=[]) {
   const d = data ?? {keep:counts(),swap:counts(),skip:0,days:new Set(),unmatched:0,rewrites:0};
   const {keep:a,swap:b} = d, n = a.n+b.n;
   const minimum = Math.min(a.observed,b.observed);
@@ -434,6 +436,13 @@ export function comparisonRow(x, data) {
   lines.push('可比實答中，已觀察十分鐘且核對到糾正的比例為 '+interval(answers.corrected,answers.observed)+'。');
   lines.push('現行稿有疑似誤會或糾正的比例，維持組 '+interval(a.either,a.observed)+'，對調組 '+interval(b.either,b.observed)+'。');
   if (range) lines.push('對調組減維持組的差距，95% 區間為 '+range.map(x=>(100*x).toFixed(1)).join(' 至 ')+' 個百分點。');
+  if (kept.length) {
+    
+    const [same,moved] = [0,1].map(k=>{ const g=kept.filter(r=>r.swap===k); return {either:g.filter(r=>r.quoted).length,observed:g.length}; });
+    const gap = differenceRange(same,moved);
+    lines.push(`結果帳本從 ${dateOf(Math.min(...kept.map(r=>r.at)))} 起存了 ${kept.length} 批，原話輪替後數字仍在。十分鐘內可確認被真人引用的比例，維持組 ${interval(same.either,same.observed)}，對調組 ${interval(moved.either,moved.observed)}。${gap ? '對調組減維持組，95% 區間為 '+gap.map(v=>(100*v).toFixed(1)).join(' 至 ')+' 個百分點。' : ''}`);
+    lines.push(`其中 ${kept.filter(r=>r.uncertain).length} 批有分不出是哪一則的引用，那些引用沒有算進去。對調是事後換算，沒有真的那樣交付過，差距不代表換順序有效。`);
+  }
   lines.push((!seen || minimum<68 ? '不足以判定兩組有差距。' : '')+'各輪可能互相影響，區間只是近似，不能據此判定換順序有效。');
   lines.push(`本群留存糾正中 ${d.unmatched} 筆無法唯一對回。候選未交付，接續和糾正均無資料。沉默不算負評。只觀察，不會自動套用。`);
   return {id:x.id,cells:[x.scope,x.model,String(n),ratio(a.first+b.first,n),ratio(a.after+b.after,n),String(b.n),ratio(answers.repeat,answers.total),mark],more:lines.join('\n')};
@@ -509,7 +518,7 @@ function formFeedback(room,rows,batches,lessons,toolPhotos,now,sent,accepted) {
     if (b.parts.some(p=>hits.get(match.get(p))!==p)) { b.s.noLog++; continue; }
     for (const p of b.parts) owner.set(match.get(p),b);
     if (now-b.at<span) b.s.pending++;
-    else b.s.observed++;
+    else { b.s.observed++; b.seen=true; }
   }
   const timeline=here.map(r=>hits.get(r) ? {...r,at:new Date(hits.get(r).at).toISOString()} : r)
     .sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
@@ -564,7 +573,7 @@ function formFeedback(room,rows,batches,lessons,toolPhotos,now,sent,accepted) {
 }
 
 
-export function responseForms({room,rounds,outbox,rows,receipts=[],queued=[],lessons=[],toolPhotos=[],now=Date.now()}) {
+export function responseForms({room,rounds,outbox,rows,receipts=[],queued=[],lessons=[],toolPhotos=[],now=Date.now(),each}) {
   const models=new Map(), authors=new Map(), sent=new Map(), batches=[];
   const seen=new Set(), duplicates=new Set();
   const rooms=batchRooms(outbox), {settled,accepted}=deliveryIndex(queued,receipts);
@@ -598,7 +607,7 @@ export function responseForms({room,rounds,outbox,rows,receipts=[],queued=[],les
     const s=stats[batch.kind];
     s.n++;
     stats.context[formContext(r.heard)]++;
-    batches.push({...batch,s,stats,id});
+    batches.push({...batch,s,stats,id,r});
   }
   const words=[],images=[];
   for (const {s,kind,key,hash} of batches.sort((a,b)=>a.at-b.at)) {
@@ -612,6 +621,8 @@ export function responseForms({room,rounds,outbox,rows,receipts=[],queued=[],les
     }
   }
   formFeedback(room,rows,batches,lessons,toolPhotos,now,sent,accepted);
+  
+  if (each) for (const b of batches) if (b.seen && !b.legacy && now-b.at>=2*span) each({...b,room});
   return models;
 }
 

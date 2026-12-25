@@ -1,0 +1,44 @@
+{
+  "kill": [
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":1,"at":0,"type":"sight","data":{"actors":[{"track":443853,"color":5,"x":1}],"door":null}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":2,"at":0,"type":"intent","data":{"kind":"kill","then":"none","target":443853}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":3,"at":0,"type":"thinking","data":{}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":4,"at":20,"type":"press","data":{"target":443853,"byGoal":true}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":5,"at":100,"type":"death","data":{"target":443853,"confirmed":true,"impostor":true,"alive":true,"vent":false,"meeting":false,"canMove":false}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":6,"at":110,"type":"done","data":{"target":443853,"success":true}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":7,"at":140,"type":"ready","data":{"canMove":true,"route":1}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":2,"seq":8,"at":160,"type":"grant","data":{"from":1,"branch":"depart","route":1,"impostor":true,"alive":true,"vent":false,"meeting":false,"canMove":true}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":2,"seq":9,"at":180,"type":"suggest","data":{"dir":1,"observed":170,"source":"navigation"}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":2,"seq":10,"at":200,"type":"apply","data":{"dir":1,"observed":170,"source":"navigation"}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":2,"seq":11,"at":240,"type":"policy","data":{"dir":1,"observed":180}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":2,"seq":12,"at":260,"type":"move","data":{"dist":0.1}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":2,"seq":13,"at":2260,"type":"move","data":{"dist":4}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":14,"at":15000,"type":"thought","data":{}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":15,"at":18000,"type":"end","data":{}}
+  ],
+  "door": [
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":1,"at":0,"type":"intent","data":{"kind":"go","then":"none","target":1}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":2,"at":0,"type":"door","data":{"open":false,"route":0}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":3,"at":500,"type":"door","data":{"open":false,"route":0}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":4,"at":1000,"type":"door","data":{"open":false,"route":0}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":5,"at":1500,"type":"door","data":{"open":false,"route":0}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":6,"at":2000,"type":"door","data":{"open":false,"route":0}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":7,"at":2500,"type":"door","data":{"open":false,"route":0}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":8,"at":3000,"type":"door","data":{"open":false,"route":0}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":9,"at":3020,"type":"door","data":{"open":true,"route":1}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":10,"at":3060,"type":"apply","data":{"dir":1,"observed":3020,"source":"navigation"}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":11,"at":3120,"type":"move","data":{"dist":0.1}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":12,"at":3200,"type":"end","data":{}}
+  ],
+  "task": [
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":1,"at":0,"type":"intent","data":{"kind":"task","then":"none","target":1}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":2,"at":0,"type":"task","data":{"open":true,"step":0}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":3,"at":500,"type":"task","data":{"open":true,"step":0}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":4,"at":1000,"type":"task","data":{"open":true,"step":0}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":5,"at":1500,"type":"task","data":{"open":true,"step":0}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":6,"at":2000,"type":"task","data":{"open":true,"step":0}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":7,"at":2500,"type":"task","data":{"open":true,"step":1}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":8,"at":2700,"type":"task","data":{"open":false,"step":1}},
+    {"v":1,"connection":1,"round":1,"phase":1,"goal":1,"seq":9,"at":2800,"type":"end","data":{}}
+  ]
+}

@@ -13,8 +13,8 @@ import { allLearned, dropExpression, dropLearned, readExpressions } from '../../
 import { addAvoid, dropAvoid, dropWord, lessonLists, oldFileOf, quotedOf, readLessons, saidOnly, timesOf } from '../../dsh-bridge/lib/lessons.js';
 import { byOwner, ownerAddLexicon, ownerDropLexicon, readLexicon } from '../../dsh-bridge/lib/lexicon.js';
 import { fadeDays, inOpening, isForgotten, LEVELS, readMemories, revisionNote } from '../../dsh-bridge/lib/memories.js';
-import { HOME_DIR } from '../../dsh-bridge/lib/paths.js';
-import { contacts, exchanges, friendFiles } from '../../dsh-bridge/lib/acquaintances.js';
+import { BRIDGE_DIR, HOME_DIR } from '../../dsh-bridge/lib/paths.js';
+import { contacts, exchanges, friendFiles, placeName } from '../../dsh-bridge/lib/acquaintances.js';
 import { profileBody, profileSnippet } from '../../dsh-bridge/lib/profiles.js';
 import { allTalk, SCORE } from '../../dsh-bridge/lib/recall.js';
 import { countUsage, readStudy, STUDY_FILE } from '../../dsh-bridge/lib/study.js';
@@ -85,6 +85,28 @@ function estimated(F, since) {
 }
 
 
+
+function contactActivity(p) {
+  const sections=p.activity ?? (p.kind!=='group' && (p.checked || p.timeline) ? [p] : [])
+  const stamp=at=>clockStamp(new Date(at))
+  return sections.map((g,i)=>{
+    const label=g.label && sections.filter(x=>x.label===g.label).length>1 ?
+      g.label+'（群 '+sections.slice(0,i+1).filter(x=>x.label===g.label).length+'）' : g.label
+    const events=g.timeline?.open ?? [], days=g.timeline?.days ?? []
+    return ['\n'+(label || '私訊')+'　整理進度',
+      g.recent ? '最新證據　'+stamp(g.recent) : '',
+      g.checked ? '最近評估　'+stamp(g.checked) : '',
+      g.written ? '印象更新　'+stamp(g.written)+(g.changed ? '　累計改寫 '+g.changed+' 次' : '') : '',
+      g.previous ? '前一次更新　'+stamp(g.previous) : '',
+      g.attempted>(g.checked || 0) ? '最近嘗試尚無評估結果' : '',
+      g.waiting ? '有新的證據待整理' : '',
+      ...events.map(e=>'近況未確認　'+stamp(e.at)+'　'+e.topic),
+      days.length ? '共同經歷（近 30 天，依可核對的往來）' : '',
+      ...days.map(d=>stamp(d.at)+'　'+d.pairs+' 次'+(d.topics.length?'　'+d.topics.join('、'):''))].filter(Boolean).join('\n')
+  })
+}
+
+
 function acquaintanceRows(F) {
   
   const book = readJsonFile(F.book) ?? {};
@@ -92,14 +114,24 @@ function acquaintanceRows(F) {
   
   const legacy = !fs.existsSync(path.join(F.bridge,'bridge-qq.json')) && new Set(friendFiles(F.bridge).map(f=>f.me)).size===1;
   const visible = (me,id) => legacy || (friendsReady(st,F.now) && me===st.me && st.friends.some(f=>f?.id===id));
-  const people = contacts(F.bridge, book, visible).filter(p => p && Array.isArray(p.names) && Array.isArray(p.places));
+  
+  const groupLabel = (name,room) => placeName(F.directory.label(name,room));
+  const people = contacts(F.bridge, book, visible, groupLabel).filter(p => p && Array.isArray(p.names) && Array.isArray(p.places));
   if (book.since) people.push(...estimated(F, book.since));
   for (const p of people) {
-    p.places = [...new Set(p.places.map(name => F.directory.label(name)).filter(Boolean))];
+    if (!p.impressions) p.places = [...new Set(p.places.map(name => groupLabel(name)).filter(Boolean))];
   }
   
   const names = new Map(), ambiguous = new Set(), seen = new Set();
-  for (const p of people) if (p.kind === 'group' && !p.places.length) for (const name of p.names) ambiguous.add(name);
+  
+  const knownNames = new Set();
+  for (const p of Object.values(book.people ?? {})) {
+    if (p?.kind !== 'group' || !Array.isArray(p.names)) continue;
+    for (const name of new Set([p.name,...p.names])) {
+      if (knownNames.has(name)) ambiguous.add(name);
+      knownNames.add(name);
+    }
+  }
   for (const p of people) if (p.kind === 'group') {
     for (const n of p.names) {
       if (names.has(n)) ambiguous.add(n);
@@ -126,13 +158,23 @@ function acquaintanceRows(F) {
   return people.filter(p => !['group','estimated'].includes(p.kind) || p.places.length).map((p, i) => {
     const aliases = (p.names ?? []).filter(n => n !== p.name);
     const guessed = p.kind === 'estimated';
-    const summary = p.impression || p.snippet || (guessed ? '舊紀錄只有名字，對話對象待確認' : '汀晚還沒寫下看法');
+    const groups = p.impressions ?? [], seenLabels = new Map();
+    const impressions = groups.map(g => {
+      const n = (seenLabels.get(g.label) || 0) + 1;
+      seenLabels.set(g.label,n);
+      return groups.some(other=>other!==g && other.label===g.label) ? {...g,label:g.label+'（群 '+n+'）'} : g;
+    }).sort((a,b) => b.written-a.written);
+    const current = impressions[0];
+    const summary = (current && current.label + ' · ' + current.impression) || (!p.impressions && p.impression) || p.legacy || p.snippet || (guessed ? '舊紀錄只有名字，對話對象待確認' : '汀晚還沒寫下看法');
     const details = [p.name, kinds[p.kind], aliases.length ? '也用過 ' + aliases.join('、') : '',
       p.places?.join('、'), p.count ? '至少往來 ' + p.count + ' 次，從 ' + clockStamp(new Date(p.first)) + ' 到 ' + clockStamp(new Date(p.last)) : '',
       guessed ? '這些舊紀錄只依名字推定，不合併帳號，也不交給模型。' : '',
-      p.impression ? '\n汀晚的認識　' + clockStamp(new Date(p.written)) + '\n' + p.impression : '',
+      ...impressions.map(g => '\n' + g.label + '　' + clockStamp(new Date(g.written)) + '　' + g.source + '\n' + g.impression),
+      ...contactActivity(p),
+      p.legacy ? '\n歷史通用看法　' + clockStamp(new Date(p.legacyWritten)) + '\n' + p.legacy : '',
+      !p.impressions && p.impression ? '\n汀晚的認識　' + clockStamp(new Date(p.written)) + '\n' + p.impression : '',
       p.profile ? '\n她另寫的人物檔案\n' + p.profile : ''].filter(Boolean).join('\n');
-    return { id: 'person/' + i, title: p.name, f: p.kind, scope: '', t: p.last, content: details, summary, count: p.count };
+    return { id: 'person/' + i, title: p.name, f: p.kind, scope: '', t: Math.max(p.last || 0, current?.written || 0, p.checked || 0, ...(p.activity ?? []).map(g=>Math.max(g.recent || 0,g.checked || 0))), content: details, summary, count: p.count };
   });
 }
 
@@ -236,29 +278,159 @@ function trialGroups(F) {
   const current=learningRooms(F);
   
   const byModel = new Map();
+  const add = (scope,room,model,t)=>{
+    const id = JSON.stringify([scope, model]);
+    if (!byModel.has(id) || t>byModel.get(id).t) byModel.set(id,{id,room,scope,model,t});
+  };
   for (const r of groupRounds(F.bridge,F.directory)) {
     const room = current.get(r.scope);
     if (!room || (r.room && r.room!==room)) continue;
-    for (const w of r.writes ?? []) {
-      if (!w?.delivered || w.unsent || w.rewrite) continue;
-      const model = w.model || r.model || '未記錄', id = JSON.stringify([r.scope, model]);
-      if (!byModel.has(id) || r.t>byModel.get(id).t) byModel.set(id,{id,room,scope:r.scope,model,t:r.t});
-    }
+    for (const w of r.writes ?? []) if (w?.delivered && !w.unsent && !w.rewrite) add(r.scope,room,w.model || r.model || '未記錄',r.t);
   }
+  
+  const scopes = new Map([...current].map(([scope,room])=>[room,scope]));
+  for (const r of recentResults(F)) if (r.swap!=null && scopes.has(r.room)) add(scopes.get(r.room),r.room,r.model,r.at);
   return [...byModel.values()];
 }
 
 
-function trialData(F,compare=compareOrder) {
+function trialData(F,compare=compareOrder,each) {
   const rows=jsonl(F.glog), outbox=jsonl(path.join(F.bridge,'group-outbox.jsonl')), receipts=jsonl(path.join(F.bridge,'qq-receipts.jsonl'));
   const queued=jsonl(path.join(F.bridge,'group-queued.jsonl'));
   const lessons=[...readLessons(oldFileOf(F.lessons)),...readLessons(F.lessons)];
   const toolPhotos=compare===responseForms ? jsonl(photoFile(F.glog)) : [];
   const rounds=compare===responseForms ? formRounds(F) : groupRounds(F.bridge,F.directory), groups=new Map();
   return x=>{
-    if (!groups.has(x.room)) groups.set(x.room,compare({room:x.room,rounds,rows,outbox,receipts,queued,lessons,toolPhotos,now:F.now}));
+    if (!groups.has(x.room)) groups.set(x.room,compare({room:x.room,rounds,rows,outbox,receipts,queued,lessons,toolPhotos,now:F.now,each}));
     return groups.get(x.room).get(x.model);
   };
+}
+
+
+
+
+
+const RSI_FIELDS = new Set(['人數','節奏','多人接續','新詞接續人數','反駁未見引用','當前接續','當前接梗','輪替避重','反問反駁','避開重複','待核','被接續',
+  '接力線索','角色互動','多輪接梗','句型避重','玩梗線索','口頭禪避重','整批節奏','接續','同類提位','擬人線索','倒置線索','換義線索']);
+export const RESULTS = { file:'rsi-results.jsonl', keep:12_000 }; 
+const resultFile = F=>path.join(F.bridge,RESULTS.file);
+
+const resultRows = text=>{
+  const rows=new Map();
+  for (const line of text.split('\n')) {
+    let r;
+    try { r=JSON.parse(line); } catch { continue; }
+    if (r?.id && Number.isFinite(r.at) && !rows.has(r.id)) rows.set(r.id,r);
+  }
+  return [...rows.values()].sort((a,b)=>a.at-b.at);
+};
+
+const recentResults = F=>resultRows(read(resultFile(F))).slice(-RESULTS.keep);
+export function freshResults(ctx,F=filesOf(ctx)) {
+  const order=new Map(), out=[];
+  const swaps=trialData(F,compareOrder,(ids,x)=>{ for (const id of ids) order.set(id,x); });
+  const forms=trialData(F,responseForms,({id,at,room,kind,r,quoted,objection,corrected,joined,uncertain})=>{
+    
+    const sent=(r.writes ?? []).filter(w=>w?.delivered && !w.unsent), rsi=sent.length===1 && r.batches.length===1 ? sent[0].rsi : null;
+    const model=sent.every(w=>w.model===sent[0].model) && (sent[0]?.model || r.model) || '未記錄';
+    const seen=Object.entries({quoted,objection,corrected,joined,uncertain}).map(([k,v])=>[k,Number(Boolean(v))]);
+    out.push({id,at,room,model,kind,...(rsi && order.get(id)),...Object.fromEntries(seen),
+      rsi:Object.fromEntries(Object.entries(rsi ?? {}).filter(([k,n])=>RSI_FIELDS.has(k) && Number.isFinite(n)))});
+  });
+  for (const room of learningRooms(F).values()) { swaps({room}); forms({room}); }
+  return out;
+}
+
+
+
+function readOnce(run) {
+  const real=fs.readFileSync, seen=new Map(), bad=new Set();
+  const stamp=f=>{ try { const s=fs.statSync(f); return `${s.size}:${s.mtimeMs}`; } catch { return ''; } };
+  fs.readFileSync=(file,...rest)=>{
+    if (typeof file!=='string') return real(file,...rest);
+    const key=path.resolve(file)+'\n'+JSON.stringify(rest);
+    if (!seen.has(key)) {
+      const before=stamp(file);
+      try {
+        const value=real(file,...rest);
+        let invalid;
+        
+        if (/\.json$/i.test(file)) {
+          try { JSON.parse(String(value)); } catch { bad.add(path.basename(file)+' 讀不懂'); }
+        } else if (/\.jsonl$/i.test(file)) {
+          let n=0;
+          for (const line of String(value).split('\n')) {
+            n++;
+            if (!line.trim()) continue;
+            try {
+              const row=JSON.parse(line);
+              if (row && typeof row==='object' && !Array.isArray(row)) continue;
+            } catch { /* 公開版省略內部註記 */ }
+            
+            invalid=new Error(path.basename(file)+' 第 '+n+' 行讀不懂');
+            bad.add(invalid.message);
+            break;
+          }
+        }
+        if (stamp(file)!==before) bad.add(`${path.basename(file)} 讀的時候正在被改寫`);
+        seen.set(key,invalid ? {err:invalid} : {value});
+      } catch (err) {
+        if (err.code!=='ENOENT') bad.add(`${path.basename(file)} 讀不到（${err.code}）`);
+        seen.set(key,{err});
+      }
+    }
+    const got=seen.get(key);
+    if (got.err) throw got.err;
+    return got.value;
+  };
+  try {
+    const out=run();
+    if (bad.size) throw new Error([...bad].join('、'));
+    return out;
+  } finally { fs.readFileSync=real; }
+}
+
+
+let settlement=0;
+
+
+export function keepResults(ctx) {
+  if (process.env.NODE_TEST_CONTEXT && ctx.bridgeDir===BRIDGE_DIR) throw new Error('測試不碰這台的結果帳本');
+  
+  const text=(name,none)=>{ try { return fs.readFileSync(path.join(ctx.bridgeDir,name),'utf8'); } catch (err) { if (err.code==='ENOENT' && none!=null) return none; throw new Error(`${name} 讀不到（${err.code}）`); } };
+  const parse=(name,s)=>{ try { return JSON.parse(s); } catch { throw new Error(`${name} 讀不懂`); } };
+  const json=(name,none)=>parse(name,text(name,none));
+  
+  const untouched=fs.existsSync(path.join(ctx.bridgeDir,'switches.json')) ? null : '{"off":[]}';
+  
+  const stopped=()=>{
+    const closed=json('switches.json',untouched)?.off;
+    if (!Array.isArray(closed) || closed.some(k=>typeof k!=='string')) throw new Error('switches.json 沒有可核對的開關');
+    if (closed.includes('mech:learn') || closed.includes('mech:qqrsi')) return null;
+    const qq=json('bridges.json')?.qq, off=Object.hasOwn(qq ?? {},'noLearn') ? qq.noLearn : [];
+    if (!qq || typeof qq!=='object' || Array.isArray(qq) || !Array.isArray(off) || off.some(n=>typeof n==='object' || !/^\d+$/.test(n))) throw new Error('bridges.json 沒有可核對的停學名單');
+    return off.map(String);
+  };
+  const first=stopped();
+  if (!first) return 0;
+  
+  const ledger=text(RESULTS.file,''), saved=new Set(resultRows(ledger).map(r=>r.id));
+  const fresh=readOnce(()=>{
+    const F=filesOf(ctx);
+    if (F.directory.chatFailed) throw new Error('memory.db 讀不到');
+    F.directory.version+=':結算'+(++settlement);
+    return freshResults(ctx,F);
+  });
+  const last=stopped(); 
+  if (!last) return 0;
+  const off=new Set([...first,...last]);
+  const rows=fresh.filter(r=>!saved.has(r.id) && !off.has(r.room.slice(3))).sort((a,b)=>a.at-b.at);
+  if (!rows.length) return 0;
+  
+  
+  
+  fs.appendFileSync(path.join(ctx.bridgeDir,RESULTS.file),(ledger && !ledger.endsWith('\n') ? '\n' : '')+rows.map(r=>JSON.stringify(r)+'\n').join(''));
+  return rows.length;
 }
 
 
@@ -276,9 +448,9 @@ const VIEWS = {
     label:'接話對照', noun:'列', search:'搜尋群名或模型', empty:'目前沒有能核對的 QQ 群交付稿。',
     note:'這裡只比文字，貼圖另見「回應方式」。比較本群最近 16 輪交付稿。兩格前句同為問句或同為陳述時，候選把出現較少的回答換到第一格。實答另按 QQ 回執核對，合併同批文字後忽略空白、標點和符號，比對同群前 16 批至少四字的實答。展開看原話的對象、疑似回錯人、接續、糾正與區間。',
     cols:[['群組','grow'],['寫稿模型','who'],['可比較','num'],['現行首格重複','who'],['候選首格重複','who'],['對調','num'],['實答重複','who'],['判讀','who']],
-    files:trialFiles,
-    salt:F=>Math.floor(F.now/60000), load:trialGroups, extra:trialData, text:x=>x.scope+' '+x.model,
-    sorts:[['recent','最近交付的在前',(a,b)=>b.t-a.t]], row:(x,stats)=>comparisonRow(x,stats(x)),
+    files:F=>[...trialFiles(F),resultFile(F)],
+    salt:F=>Math.floor(F.now/60000), load:trialGroups, extra:F=>[trialData(F),recentResults(F)], text:x=>x.scope+' '+x.model,
+    sorts:[['recent','最近交付的在前',(a,b)=>b.t-a.t]], row:(x,[stats,kept])=>comparisonRow(x,stats(x),kept.filter(r=>r.room===x.room && r.model===x.model && r.swap!=null)),
   },
   rsi: {
     label: 'QQ 接話學習', noun:'列', search:'搜尋群名或模型',
@@ -415,7 +587,7 @@ const VIEWS = {
     }),
     tools: [{
       label: '加一條', primary: true, panel: true, action: 'lex-add', title: '你自己加一個暱稱、外號或黑話；她自己記的不會被蓋掉',
-      fields: [{ name: 'term', label: '詞', hint: '例如：小克', max: 20 }, { name: 'means', label: '對應的人或意思（最多 5 個，用逗號隔開）', hint: '例如：Claude', max: 160 }, { name: 'note', label: '說明（可以不寫）', hint: '一句話，60 個字以內', max: 60 }],
+      fields: [{ name: 'term', label: '詞（好幾個用逗號隔開，一個詞存一條；整格最多 20 個字）', hint: '例如：小克', max: 20 }, { name: 'means', label: '對應的人或意思（最多 5 個，用逗號隔開）', hint: '例如：Claude', max: 160 }, { name: 'note', label: '說明（可以不寫）', hint: '一句話，60 個字以內', max: 60 }],
     }],
   },
   
@@ -475,7 +647,7 @@ const VIEWS = {
   },
   wiki: {
     label: '認識', noun: '筆', search: '搜尋名字、曾用名、群名或主題', noScope: true, empty: '目前還沒有可確認的往來或主題頁。汀晚啟動後每分鐘更新名單。',
-    note: '往來只計能查到的次數，群聊以排入發送為準。滿 3 次後汀晚可以寫下看法，每多 10 次可再更新。好友私訊獨立計算。早期紀錄只依名字推定。主題頁保留她寫的原文和閱讀範圍。',
+    note: '往來只計能查到的次數，群聊以排入發送為準。同群直接往來滿 3 次後汀晚可以寫下看法。已認識的群友當天有新發言或每多 10 次直接往來可再更新，旁聽不增加次數。每個帳號每天最多整理一次，合計最多 10 次。凌晨、上午、下午和傍晚分批釋出，合格未整理的新證據保留至次日。展開可看評估、改寫及共同經歷。好友私訊獨立計算。早期紀錄只依名字推定。主題頁保留她寫的原文和閱讀範圍。',
     filters: kinds,
     cols: [['名字或主題', 'tag'], ['她的認識', 'text'], ['往來／連結', 'num'], ['類別', 'who'], ['最近', 'time']],
     salt: (F) => JSON.stringify([Math.floor(F.now / 60000), friendsReady(F.directory.bridges.qq,F.now), F.directory.bridges.qq?.me, F.directory.bridges.qq?.friends]),

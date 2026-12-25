@@ -12,6 +12,8 @@ import sys
 import cv2
 import numpy as np
 
+from safe_write import frame_rate, fresh, new_file, only_me, retrieve, time_gap, whole
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TPL_DIR = os.path.join(HERE, 'video_tpl')
 COLS = [945, 1065, 1185]  # 右下角按鈕 2 排 x 3 格，每格字的中心
@@ -71,18 +73,36 @@ def load_tpl(name):
     return {k: d[k] for k in d.files}
 
 
-# 做一個樣板：亮的字往外擴 3 格當遮罩（只比字和黑邊，不比背景）；band 的整塊比
+# 做一個樣板：亮的字往外擴 3 格當遮罩（只比字和黑邊，不比背景）；band 的整塊比。這個樣板的 .npz 或 .png 已經有了就不做（回 False）：
+# 既有的影片衍生檔都是照舊樣板算的，蓋掉以後對不回去
 def make_tpl(img, name, cx, cy, hw, hh, band):
-    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255
-    tpl = g[cy - hh:cy + hh, cx - hw:cx + hw].copy()
-    if band:
-        mask = np.ones_like(tpl)
-    else:
-        fill = (tpl > 150 / 255).astype(np.uint8)
-        mask = cv2.dilate(fill, np.ones((7, 7), np.uint8)).astype(np.float32)
+    npz, picture = os.path.join(TPL_DIR, name + '.npz'), os.path.join(TPL_DIR, name + '.png')
     os.makedirs(TPL_DIR, exist_ok=True)
-    np.savez(os.path.join(TPL_DIR, name + '.npz'), tpl=tpl, mask=mask, cx=cx, cy=cy, band=band)
-    cv2.imwrite(os.path.join(TPL_DIR, name + '.png'), (np.hstack([tpl, mask]) * 255).astype(np.uint8))
+    with only_me(npz):  # 兩個檔是一套：佔著的時候別的程序不會寫同一個樣板，所以下面看到圖在就一定是自己寫的
+        if os.path.exists(npz) or os.path.exists(picture):
+            print('樣板', name, '已經有了，沒有動（要重做請先把舊檔移到別的資料夾）')
+            return False
+        g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255
+        tpl = g[cy - hh:cy + hh, cx - hw:cx + hw].copy()
+        if band:
+            mask = np.ones_like(tpl)
+        else:
+            fill = (tpl > 150 / 255).astype(np.uint8)
+            mask = cv2.dilate(fill, np.ones((7, 7), np.uint8)).astype(np.float32)
+        ok, png = cv2.imencode('.png', (np.hstack([tpl, mask]) * 255).astype(np.uint8))
+        if not ok:
+            raise SystemExit(f'樣板 {name} 的圖編不出來，沒有存')
+        with new_file(npz, binary=True) as f:
+            np.savez(f, tpl=tpl, mask=mask, cx=cx, cy=cy, band=band)
+        try:
+            with new_file(picture, binary=True) as f:
+                f.write(png.tobytes())
+        except BaseException as e:
+            # 圖沒寫成就把剛寫的 .npz 也拿掉，下次才重做得了。圖已經換上去才被中斷的話兩個檔都在、是完整的一套，不收回
+            if isinstance(e, FileExistsError) or not os.path.exists(picture):
+                os.remove(npz)
+            raise
+    return True
 
 
 # 在灰階圖上找樣板；回傳 (相似度 ncc, 倍率 alpha)。alpha：這一塊是樣板的幾倍深淺——亮的按鈕約 1（紅色警報時約 0.6），
@@ -264,18 +284,18 @@ def parse_names(text):
 
 # 掃整部影片，每秒取 fps 幀；存成影片旁邊的 .csv，回傳列數
 def scan(video, fps=5.0, extra=None):
+    out = fresh(os.path.splitext(video)[0] + ('.csv' if extra is None else f'.{extra}.csv'))  # 已經掃過的不覆蓋：訓練和後面每一步都讀它
     cv2.setNumThreads(1)  # 比對的區域很小，多執行緒沒好處；好幾部同時掃時不互搶
     tpls = {name: load_tpl(name) for name, _ in CHECKS.values()} if extra is None else {n: load_tpl(n) for n, _ in EXTRA[extra]}
     cap = cv2.VideoCapture(video)
-    src = cap.get(cv2.CAP_PROP_FPS)
+    src = frame_rate(cap, video)
     if int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) != 1280 or int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) != 720:
         raise SystemExit('只認 1280x720 的影片（按鈕位置寫死）')
-    out = os.path.splitext(video)[0] + ('.csv' if extra is None else f'.{extra}.csv')
     # extra：只量那一組的幾欄（相似度）
     read = read_frame if extra is None else (lambda img, t: (lambda g: {n + '_n': round(measure_extra(g, t[n], w)[0], 2) for n, w in EXTRA[extra]})(
         cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255))
-    rows, i, nxt = 0, 0, 0.0
-    with open(out, 'w', newline='', encoding='utf-8') as f:
+    rows, i, nxt, off = 0, 0, 0.0, 0.0  # off：下面的 t 跟影片自己的時間最多差幾秒
+    with new_file(out, newline='') as f:  # 整部掃完才出現；掃到一半停掉不留半份 .csv
         w = None
         while cap.grab():
             t = i / src
@@ -283,7 +303,8 @@ def scan(video, fps=5.0, extra=None):
             if t < nxt:
                 continue
             nxt += 1 / fps
-            _, img = cap.retrieve()
+            img = retrieve(cap, video)
+            off = max(off, time_gap(cap, t))
             row = {'t': round(t, 2), **read(img, tpls)}
             if w is None:
                 w = csv.DictWriter(f, fieldnames=list(row))
@@ -292,6 +313,9 @@ def scan(video, fps=5.0, extra=None):
             rows += 1
             if rows % 3000 == 0:
                 print(f'  {t / 60:.1f} 分鐘', flush=True)
+        whole(video, i, src, cap.get(cv2.CAP_PROP_FRAME_COUNT), off)  # 沒讀完、時間對不上就停在這裡，不交付
+        if rows < 2:  # 只取到第一幀時沒有別的時間可以比，上面看不出來：檔頭的每秒幾幀多寫很多倍、旁邊又沒有 .info.json 就會這樣
+            raise SystemExit(f'{video} 整部只取到 {rows} 幀：檔頭的每秒幾幀寫錯了。沒有存檔；把影片重新封裝或重新下載再重跑。')
     return rows
 
 
@@ -342,8 +366,8 @@ def main():
         cap = cv2.VideoCapture(video)
         cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
         _, img = cap.read()
-        make_tpl(img, name, cx, cy, hw, hh, len(sys.argv) > 9 and sys.argv[9] == 'band')
-        print('樣板', name)
+        if make_tpl(img, name, cx, cy, hw, hh, len(sys.argv) > 9 and sys.argv[9] == 'band'):
+            print('樣板', name)
 
 
 if __name__ == '__main__':

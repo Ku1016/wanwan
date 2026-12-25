@@ -4,7 +4,8 @@
 
 import { DOC_EXTS, extOf } from '../../dsh-bridge/lib/doc.js';
 import { quoteBody } from '../../dsh-bridge/lib/paths.js';
-import { notOwner } from './fish-bridge.js';
+import { callsWan, outsideQuotes, unquotedRanges } from '../../dsh-bridge/lib/group-focus.js';
+import { notOwner, trimAuthored } from './fish-bridge.js';
 
 export const MEDIA_MAX = 10; 
 export const MEDIA_MAX_BYTES = 8 * 1024 * 1024;
@@ -12,8 +13,14 @@ export const VIDEO_TYPES = new Set(['video/mp4', 'video/quicktime']);
 const LOTTIE = 3; 
 
 
+export function discordAddress(content) {
+  const body = outsideQuotes(String(content ?? '')).replace(/<a?:\w+:\d+>/gu, ' ');
+  return { tagged: /<@[!&]?\d+>/u.test(body), single: callsWan(body) };
+}
 
-export function mediaOf(message, who = null) {
+
+
+export function mediaOf(message, who = null, authored = null) {
   const files = [];
   for (const f of message?.attachments?.values?.() ?? []) {
     const type = String(f.contentType ?? '');
@@ -34,7 +41,28 @@ export function mediaOf(message, who = null) {
   const m = message?.mentions;
   const person = (id) => who?.(id) || notOwner(m?.members?.get?.(id)?.displayName || m?.users?.get?.(id)?.globalName || m?.users?.get?.(id)?.username || ''); 
   const at = (name) => (name ? `@${name} ` : '');
-  text = text.replace(/<a?:(\w+):\d+>/g, ':$1:').replace(/<@!?(\d+)>\s?/g, (_, id) => at(person(id))).replace(/<@&(\d+)>\s?/g, (_, id) => at(m?.roles?.get?.(id)?.name)).trim();
+  
+  let rendered = '', last = 0;
+  const ranges = authored ? unquotedRanges(text) : [];
+  let index = 0;
+  
+  function keepUntil(end) {
+    while (index < ranges.length && ranges[index][0] < end) {
+      const [from,to] = ranges[index], start = Math.max(from,last);
+      const offset = rendered.length - last;
+      if (start < Math.min(to,end)) authored.push([start+offset, Math.min(to,end)+offset]);
+      if (to > end) break;
+      index++;
+    }
+  }
+  for (const token of text.matchAll(/<a?:(\w+):\d+>|<@!?(\d+)>\s?|<@&(\d+)>\s?/g)) {
+    keepUntil(token.index);
+    rendered += text.slice(last,token.index);
+    rendered += token[1] ? ':' + token[1] + ':' : token[2] ? at(person(token[2])) : at(m?.roles?.get?.(token[3])?.name);
+    last = token.index + token[0].length;
+  }
+  keepUntil(text.length);
+  text = trimAuthored(rendered + text.slice(last), authored);
   return { files: files.slice(0, MEDIA_MAX), text: [text, ...notes].filter(Boolean).join(' ') };
 }
 
@@ -69,8 +97,7 @@ export function forwardedOf(message) {
 
 
 export function forwardLine(name, text, nFiles = 0) {
-  const t = String(text ?? '').replace(/\s+/g, ' ').trim();
-  const body = t.length > 300 ? `${t.slice(0, 300)}…` : t;
+  const body = quoteBody(text);
   return `（轉發了${name ? ` ${name} 的` : ''}一則${body ? `「${body}」` : ''}${nFiles ? `，帶 ${nFiles} 個圖或檔` : ''}）`;
 }
 

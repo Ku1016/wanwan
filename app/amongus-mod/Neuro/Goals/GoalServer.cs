@@ -32,6 +32,8 @@ public sealed class GoalServer : MonoBehaviour
 
     private static readonly string Token = Environment.GetEnvironmentVariable("WANWAN_AU_TOKEN") ?? "";
     private static readonly int Port = int.TryParse(Environment.GetEnvironmentVariable("WANWAN_AU_PORT"), out int p) ? p : 6970;
+    private static readonly HashSet<string> HudErrors = new(); // 這一串失敗裡已經完整記過的原因
+    private static int _hudFails;                                // 面板資料連續拆不開幾次
 
     private readonly ConcurrentQueue<(TcpClient from, string line)> _inbox = new();
     private volatile TcpClient _client;
@@ -145,7 +147,24 @@ public sealed class GoalServer : MonoBehaviour
         switch (what)
         {
             case "state":
-                if (req.TryGetProperty("hud", out JsonElement hud) && hud.ValueKind == JsonValueKind.Object) Vitals.Take(hud); // 她的數值與實際走勢（只給主人看）
+                if (req.TryGetProperty("hud", out JsonElement hud) && hud.ValueKind == JsonValueKind.Object)
+                {
+                    // 她的數值與實際走勢只給
+                    try
+                    {
+                        Vitals.Take(hud);
+                        if (_hudFails > 0) Info($"[面板] 數值資料恢復正常，之前連續 {_hudFails} 次拆不開");
+                        _hudFails = 0;
+                        HudErrors.Clear();
+                    }
+                    catch (Exception e)
+                    {
+                        // 每秒問一次：每一種原因只完整記一次（最多 8 種，帶著現在連續第幾次），其餘每滿 60 次（約一分鐘）記一行次數，免得洗紀錄
+                        _hudFails++;
+                        if (HudErrors.Count < 8 && HudErrors.Add(e.Message)) Error($"[面板] 數值資料拆不開（連續第 {_hudFails} 次），這次不顯示、現況照常回：{e}");
+                        else if (_hudFails % 60 == 0) Warning($"[面板] 數值資料連續 {_hudFails} 次拆不開：{e.Message}");
+                    }
+                }
                 return GoalHandler.Instance ? GoalHandler.Instance.State() : OutsideState();
 
             case "goal":

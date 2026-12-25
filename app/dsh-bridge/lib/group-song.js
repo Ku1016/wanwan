@@ -259,7 +259,7 @@ function songStart(job) {
 }
 
 
-function songKey(s) {
+export function songKey(s) {
   return toTw(s.normalize('NFKC')).toLowerCase().replace(/\s+/gu,'')
 }
 
@@ -375,16 +375,45 @@ function performances(line, raw, recentSong) {
 }
 
 
+const whichSong = /^(?:[你妳]?是?(?:想好)?(?:(?:想要?|要)聽(?:我翻?唱)?|想點|要點|點|(?:想要?|要)讓?我翻?唱)|[你妳]要|[給幫][你妳]唱)(?:[^\s，,。！？?!]{1,12}的)?(?:哪一?首(?:歌)?|(?:一首|一?個|點)?(?:什麼|啥)歌)$/u
+const askVersion = /^[你妳]?(?:(?:想聽|要聽?|唱)?[男女]聲版還是[男女]聲版?|(?:想聽|要聽?|唱)[男女]聲還是[男女]聲版?)$/u
+
+const askBacking = /^\s*(?:請問[，, ]*)?(?:你|妳)?(?:那邊|手上)?(?:有沒有(?:伴奏|歌名)(?:或連結)?|有(?:伴奏|歌名)(?:或連結)?(?=嗎|[？?]))[嗎呀呢啊嘛]?[。！!？?～~\s]*$/u
+
+const requestTitle = /^\s*(?:麻煩|請)?(?:你|妳)?(?:先|快點?|直接|趕快)?報歌名[吧呀啊啦喔嘛]?[\s。！!？?～~]*$/u
+
+const urgeTitle = /^\s*(?:你|妳)?(?:快點?|趕快)報歌名[吧呀啊啦喔嘛]?[\s，,]+(?:再|不然|否則)/u
+
+const anySong = /^(?:[你妳](?:剛才?)?(?:說|點|要)的?|挑|選)?是?(?:哪一?首(?:歌)?|(?:什麼|啥)歌)(?:來試)?$/u
+const whatToHear = /^[你妳]?是?有?(?:想要?|要)聽(?:我翻?唱)?(?:什麼|啥)(?:風格|類型)?$/u
+
+const outsideQuotes = text => text.replace(/「[^」]*」|『[^』]*』|“[^”]*”|"[^"]*"/gu, ' ')
+
+function asksSong(text, songs, about = text) {
+  const music = songs || /[歌唱曲]|伴奏/u.test(about)
+  const lines = outsideQuotes(originalWords(text)).split(/(?<=[。！!？?\n])/u)
+  return lines.some((s, i) => {
+    if (/^\s*(?:算了|不用了|還是別唱|我不唱|你自己(?:去)?[放播聽])/u.test(lines[i + 1] ?? '')) return false
+    if (askBacking.test(s) || requestTitle.test(s) || urgeTitle.test(s)) return true
+    
+    const question = s.trim().replace(/^(?:怎麼突然點歌|想好了嗎|[^\s，,]{1,6}歌或[^\s，,]{1,6}|[你妳][^\s，,]{0,6}只說想聽歌[\s，,]+沒說)[\s，,]*/u, '')
+      .replace(/^(?:所以是?|那麼?|請問)[\s，,]*/u, '')
+      .replace(/[\s，,]+歌名都不給[呀啊]?[！!？?。]*$/u, '').replace(/(?:了嗎|[呀啊啦呢嘛嗎吧喔哦])?[！!？?。～~]*$/u, '').trim()
+    return whichSong.test(question) || askVersion.test(question) || (songs && anySong.test(question)) || (music && whatToHear.test(question))
+  })
+}
+
 export function createGroupSongs(now) {
   const sources = songSources(now), recent = new Map(), requests = new Map(), choices = new Map(), progress = new Map()
+  const waiting = new Map(), answers = new Map() 
   
   function hear(line) {
     const { room, uid, speaker, no, text } = line
     if (!room || !uid || !speaker || line.bot || line.mine || line.idle || uid.split(':')[0] !== room.split(':')[0]) return
     if (!line.owner && (isAiName(speaker) || looksAi(speaker))) return
     const t = now(), key = room + '\0' + uid
-    for (const map of [recent, requests, progress]) for (const [id, until] of map) if (until < t) map.delete(id)
-    for (const [id, entry] of choices) if (entry.until < t) choices.delete(id)
+    for (const map of [recent, requests, progress, answers]) for (const [id, until] of map) if (until < t) map.delete(id)
+    for (const map of [choices, waiting]) for (const [id, entry] of map) if (entry.until < t) map.delete(id)
     
     const plain = String(text).split('（轉發了')[0].replace(/^.*（回覆.*$/gm, '')
     const source = String(line.sourceText ?? plain), raw = originalWords(source)
@@ -414,6 +443,24 @@ export function createGroupSongs(now) {
     const short = words.replace(/[\s，,。!！]/g, '')
     
     if (!asking && !kinds.includes('song') && /^我(?:還|正)?在[聽唱找寫放學練錄]歌呢[啊呀喔~～]*$/u.test(toTw(short))) return
+    
+    
+    const wait = waiting.get(key)
+    const toOther = /^（回覆\s*(.+?)那則/u.exec(String(text)) 
+    
+    const discord = room.startsWith('dc:')
+    const shown = discord && outsideQuotes(originalWords(plain))
+    const taggedOther = shown && /[@＠]\S/u.test(line.called || line.to?.at?.includes('self')
+      ? shown.replace(/[@＠]你(?=[\s，,。！!？?]|$)/gu, '') : shown)
+    
+    const otherReply = toOther && (toOther[1] !== '你' || (room.startsWith('dc:') &&
+      (line.quotedSelf === false || (line.quotedRoom && line.quotedRoom !== room))))
+    const elsewhere = (discord && line.mentionedOther === true) || taggedOther || line.to?.at?.some?.(who => who !== 'self') || (line.to?.re && line.to.re !== 'self') ||
+      /[@＠](?!(?:你|汀晚|晚晚)(?:[\s，,。！!？?]|$))\S/u.test(discord ? outsideQuotes(raw) : raw) || otherReply
+    if (wait?.left > 0 && !elsewhere && [...short].length <= 20 && /[\p{L}\p{N}]/u.test(short.replace(/\[[^\]]*\]/gu, ''))) {
+      wait.left--
+      answers.set(room + '\0' + no, t + life)
+    }
     const follow = recentSong && line.called && [...short].length <= 12 &&
       (songTopic(words, true) || /^(?:好[沒没][?？]?|[?？]+)$|(?:找|搜)(?:多久|到[沒没]|錯|错)|[亂乱]找|不是[這这]首/.test(short))
     
@@ -432,5 +479,14 @@ export function createGroupSongs(now) {
     const entry = choices.get(room + '\0' + no)
     return entry?.until >= now() ? entry.kinds : []
   }
-  return { hear, performance, progress: (room,no) => progress.get(room + '\0' + no) >= now(), found: sources.found, has: sources.has, asked: (room, no) => requests.get(room + '\0' + no) >= now() }
+  
+  
+  function said(room, uid, text, about = text) {
+    const key = room + '\0' + uid
+    if (!uid || !asksSong(toTw(text), recent.get(key) >= now() || waiting.get(key)?.until >= now(), toTw(about))) return false
+    waiting.set(key, { until: now() + 10 * 60_000, left: 2 })
+    return true
+  }
+  return { hear, said, performance, progress: (room,no) => progress.get(room + '\0' + no) >= now(), found: sources.found, has: sources.has, asked: (room, no) => requests.get(room + '\0' + no) >= now(),
+    answered: (room, no) => answers.get(room + '\0' + no) >= now() }
 }

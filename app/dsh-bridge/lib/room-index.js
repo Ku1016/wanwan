@@ -43,7 +43,9 @@ export function readRooms(dir, now = Date.now()) {
     if (st) bridges[name] = { ...st, picked: Array.isArray(ids) ? ids : st.picked };
   }
   const places = readJsonFile(path.join(dir, 'group.json'))?.places;
-  const history = chatPlaces(path.join(dir, 'memory.db'))?.list ?? [];
+  const db = path.join(dir, 'memory.db'), chat = chatPlaces(db);
+  const history = chat?.list ?? [];
   const { logs, uid } = logIndex(dir, now);
-  return { ...roomDirectory({ places, history, logs, bridges, now }), history, uid, bridges };
+  
+  return { ...roomDirectory({ places, history, logs, bridges, now }), history, uid, bridges, chatFailed: !chat && fs.existsSync(db) };
 }

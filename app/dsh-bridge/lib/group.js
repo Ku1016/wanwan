@@ -8,8 +8,9 @@ import { outsideWiki } from './wiki.js'
 import { randomUUID } from 'node:crypto'
 import { toTw } from './tw.js'
 import { withLessonContext } from './lessons.js'
+import { sourceKey } from './withdrawals.js'
 import { createGroupSongs } from './group-song.js'
-import { COMMON, addressNote, addressedText, addressedToHer, callsByName, checkedTargets, mentionsHer, namedRequest, otherAddress, ownerQuestions, pictureOnly } from './group-focus.js'
+import { COMMON, addressNote, addressedText, addressedToHer, authoredRanges, callsByName, checkedTargets, mentionsHer, namedRequest, otherAddress, ownerQuestions, pictureOnly } from './group-focus.js'
 import { queuedQQ } from './qq-delivery.js'
 import { replyLinks as findLinks, repeatedRetorts } from './qq-rsi.js'
 import { allSignal, digestQuoteFact, topicFacts } from './qq-topic.js'
@@ -816,21 +817,25 @@ export function lastSaid(text, called = false) {
 
 
 
+
+const QUOTED_FILE = /（回覆\s*(.+?)那則(?:(?:「([\s\S]*?)」)?，那則有 \d+ 個圖或檔|「(\[檔案：[^\n]*?\.(?:ogg|oga|opus|mp3|m4a|wav|webm|aac|flac)\])」)）/i
 export function quotedPics(text, rows = [], sure = null) {
-  const m = /（回覆\s*(.+?)那則(?:「([\s\S]*?)」)?，那則有 \d+ 個圖或檔）/.exec(String(text ?? ''))
+  const m = QUOTED_FILE.exec(String(text ?? ''))
   if (!m) return []
   
   const picsOf = (r, at = String(r?.text ?? '').indexOf('（傳了')) => (at < 0 ? [] : r.text.slice(at).split('\n').map((l) => l.trim().replace(/）$/, '')).filter((l) => /^[A-Za-z]:[\\/]/.test(l)))
   if (sure) return picsOf(sure)
   const flat = (s) => String(s ?? '').replace(/\s+/g, ' ').trim()
-  const name = m[1].trim(), body = flat(m[2]).replace(/…$/, '').slice(0, 30)
-  for (let i = rows.length - 1; i >= 0; i -= 1) {
+  
+  const name = m[1].trim(), audio = m[3] && flat(m[3]), body = audio || flat(m[2]).replace(/…$/, '').slice(0, 30)
+  const found = []
+  for (let i = rows.length - 1; i >= 0 && found.length < (audio ? 2 : 1); i -= 1) {
     const r = rows[i], at = String(r?.text ?? '').indexOf('（傳了')
     if (at < 0 || (name === '你' ? !r.mine : r.speaker !== name)) continue
     if (body && !flat(r.text.slice(0, at)).startsWith(body)) continue
-    return picsOf(r, at)
+    found.push(picsOf(r, at))
   }
-  return []
+  return found.length === 1 ? found[0] : []
 }
 
 
@@ -945,7 +950,8 @@ export function createGroup(ctx, { quotes, stickerFact = () => STICKER_FACT, fre
     let rows
     for (const l of batch) {
       if (!l.no || !l.room || l.room !== turnTo?.room) continue
-      if (l.to) targets.set(String(l.no), targets.has(String(l.no)) ? null : { speaker:l.speaker, text:l.text, to:l.to, named:l.named })
+      if (l.to || l.wanDirected || l.wanSingle) targets.set(String(l.no), targets.has(String(l.no)) ? null :
+        { speaker:l.speaker, text:l.text, to:l.to, named:l.named, ...(l.wanDirected && {wanDirected:true}), ...(l.wanSingle && {wanSingle:true}) })
       if (ownerAsks(l)) ownerLines.set(String(l.no), { at: l.at, text: l.text, quotedSelf: l.quotedSelf === true, quotedRoom: l.quotedRoom, hasFiles: l.hasFiles })
       if (!l.quotedSelf) continue
       if (!l.quotedAccount && l.quotedRoom === l.room) verified.add(String(l.no))
@@ -961,7 +967,7 @@ export function createGroup(ctx, { quotes, stickerFact = () => STICKER_FACT, fre
   }
   let quoteCheck = '', questions = [], wakeNotice = '' 
   let songTurnOpen = false 
-  let turnTo = null
+  let turnTo = null, episodeBatch = []
   const feelIds = new Set() 
   let lastWhere = { place: s.lastPlace, key: s.lastPlace || s.lastRoom || 'discord' } 
   const whereOf = new Map() 
@@ -1308,6 +1314,14 @@ export function createGroup(ctx, { quotes, stickerFact = () => STICKER_FACT, fre
         const first = send(parts[0] ?? out, firstNo, out !== bare && !extra?.allow ? { ...meta, before: clip(text, LINE_MAX) } : meta, to)
         if (!first) return false
         const same = lastPost
+        
+        
+        let asked = { no: firstNo ?? meta?.re?.no, text: '' }
+        const heardBy = (part, no = asked.no) => {
+          asked = { no, text: no === asked.no ? `${asked.text}\n${part}` : part }
+          songs.said(same.room, whereOf.get(s.ids[no])?.uid, part, asked.text)
+        }
+        heardBy(parts[0] ?? out)
         if (going) going.lines = parts.slice(1).map((p) => String(p)) 
         for (const [i, part] of parts.slice(1).entries()) {
           await new Promise((r) => setTimeout(r, Math.min(split.maxMs, split.baseMs + split.perCharMs * part.length)))
@@ -1315,6 +1329,7 @@ export function createGroup(ctx, { quotes, stickerFact = () => STICKER_FACT, fre
           const next = noAt(i + 1)
           
           const ok = next != null ? send(part, next, rest, to) : post(part, '', same, { ...rest, part: true })
+          if (ok !== false) heardBy(part, next)
           if (rest?.allow && ok === false) break
         }
         const pic = extra?.afterFace
@@ -1480,6 +1495,7 @@ export function createGroup(ctx, { quotes, stickerFact = () => STICKER_FACT, fre
     turnTo = tail ? { room: tail.room, place: tail.place, ...(lines.some(ownerAsks) ? { owner: true } : {}) } : null
     
     const contextLines = lines.filter(l => !l.quotedAccount && !(l.owner && l.called && l.to && !ownerAsks(l)))
+    episodeBatch = contextLines.length===lines.length && !lines.some(l=>l.idle) ? lines.slice() : []
     questions = ownerQuestions(contextLines, turnTo?.room)
     quoteCheck = quotes?.fact(lines,turnTo?.room,now().getTime()) || ''
     for (const k of new Set(lines.map((l) => l.key).filter(Boolean))) lastGiven.set(k, new Set(lines.filter((l) => l.key === k).map((l) => l.speaker)))
@@ -1913,11 +1929,11 @@ ${tone.text}
     return rows.length === 1 && rows[0].viaSelf === true && !rows[0].mine
   }
   
-  function hear({ speaker, text: heardText, publicEntries, messageId, called, owner, to, room, place, uid, bot, sourceText, quotedSelf, quotedRoom, quotedAccount, quotedId, hasFiles, viaSelf, files = [], quotedFiles = [], quotedPhotoMissing, photoMissing, recentPhoto } = {}) {
+  function hear({ speaker, text: heardText, authored, unconfirmed, publicEntries, mentionedOther, wanDirected, wanSingle, messageId, called, owner, to, room, place, uid, bot, sourceText, quotedSelf, quotedRoom, quotedAccount, quotedId, hasFiles, viaSelf, files = [], quotedFiles = [], quotedPhotoMissing, photoMissing, recentPhoto } = {}) {
     
     let text = plainLines(heardText) 
     let fromQuote = []
-    if (logFile && /那則有 \d+ 個圖或檔）/.test(String(text ?? ''))) {
+    if (logFile && QUOTED_FILE.test(String(text ?? ''))) {
       try {
         const here = readGroupLog(logFile).filter((r) => (r.room ?? '') === String(room ?? ''))
         
@@ -1957,6 +1973,14 @@ ${tone.text}
     }
     const line = { at: Date.now(), speaker: clip(heardName(speaker), 40) || '有人', text: clip(text, LINE_MAX), called: called === true, messageId: clip(messageId, 120), room: isRoom(room) ? String(room) : '', place: clip(place, 80), ...(owner === true ? { owner: true } : {}), ...(uidOf(uid) ? { uid: uidOf(uid) } : {}) }
     if (!line.text) return { ok: false }
+    
+    const ranges = line.text.startsWith(heardText) ? authoredRanges(heardText,authored) : []
+    const whole = ranges.length===1 && ranges[0][0]===0 && ranges[0][1]===line.text.length
+    const origin = authored===undefined || whole ? {} : {authored:ranges}
+    if (line.room.startsWith('dc:') && line.called && wanSingle === true && !wanDirected) {
+      line.wanSingle = true
+      if (line.owner && authored!==undefined) line.wanRanges = ranges
+    } else if (!target && (mentionedOther === true || wanDirected === true)) line.wanDirected = true
     if (target) {
       line.to = target
       
@@ -1968,10 +1992,11 @@ ${tone.text}
       }
       if (target.re !== 'self') quotedSelf = false
     }
+    if (unconfirmed === true) line.unconfirmed = true
     if (quotedAccount === true) line.quotedAccount = true
     if (quotedSelf === true) { line.quotedSelf = true; line.quotedRoom = quotedRoom }
     const received = files
-    if (hasFiles || received.length || fromQuote.length) line.hasFiles = true
+    if (hasFiles || received.length || fromQuote.length || photoMissing || quotedPhotoMissing) line.hasFiles = true
     if (photoMissing) missingPhotos.add(line)
     if (viaSelf === true) line.viaSelf = true
     
@@ -1979,21 +2004,22 @@ ${tone.text}
     const renamed = registerPlace(line)
     if (quiet(line.room)) {
       if (renamed) save()
-      record({ speaker: line.speaker, text: line.text, ...(target && { to:target }), ...(bot === true ? { bot: true } : {}), ...(received.length ? { files:received } : {}), ...(line.called ? { called: true } : {}), ...(line.quotedAccount ? { quotedAccount: true } : {}), room: line.room, ...(line.place ? { place: line.place } : {}), ...(line.uid ? { uid: line.uid } : {}), ...(line.viaSelf ? { viaSelf: true } : {}) })
+      record({ speaker: line.speaker, text: line.text, ...origin, ...(target && { to:target }), ...(bot === true ? { bot: true } : {}), ...(received.length ? { files:received } : {}), ...(line.called ? { called: true } : {}), ...(line.quotedAccount ? { quotedAccount: true } : {}), room: line.room, ...(line.place ? { place: line.place } : {}), ...(line.uid ? { uid: line.uid } : {}), ...(line.viaSelf ? { viaSelf: true } : {}) })
       return { ok: true, quiet: true }
     }
     lastRoom = line.room
     const key = line.place || line.room || 'discord'
     if (renamed || s.lastRoom !== line.room || s.lastPlace !== line.place) { s.lastRoom = line.room; s.lastPlace = line.place; save() } 
-    lastWhere = { place: line.place, key, speaker: line.speaker, room: line.room }
+    lastWhere = { place: line.place, key, speaker: line.speaker, uid: line.uid, room: line.room }
     if (line.messageId) { whereOf.set(line.messageId, lastWhere); if (whereOf.size > WHERE_MAX) whereOf.delete(whereOf.keys().next().value) }
     if (line.messageId) line.no = number(line.messageId, line.room, line.place)
     try { quotes?.receive(line,publicEntries,sourceText) } catch { /* 公開版省略內部註記 */ }
     if (fresh && line.no && /^qq:\d+$/.test(line.room) && files.length) newFiles.set(line, files)
     if (line.no && /^qq:\d+$/.test(line.room) && fromQuote.length) quotedPhotos.set(line,fromQuote)
     if (line.called && !line.quotedAccount && !otherAddress(line) && recentPhoto && /^qq:\d+$/.test(line.room)) photoQuestions.set(line,recentPhoto)
-    songs.hear({ ...line, bot, sourceText, cuts:to?.cuts })
-    const logged = record({ speaker: line.speaker, text: line.text, ...(target && { to:target }), ...(bot === true ? { bot: true } : {}), ...(received.length ? { files:received } : {}), ...(line.called ? { called: true } : {}), ...(line.quotedAccount ? { quotedAccount: true } : {}), ...(line.room ? { room: line.room } : {}), ...(line.place ? { place: line.place } : {}), ...(line.uid ? { uid: line.uid } : {}), ...(line.owner || line.speaker === '星夢' ? { owner: line.owner === true } : {}), ...(line.viaSelf ? { viaSelf: true } : {}), ...(line.no ? { no: line.no } : {}) }) 
+    songs.hear({ ...line, bot, sourceText, quotedSelf, mentionedOther, cuts:to?.cuts })
+    const eventKey=sourceKey(line.room,line.messageId)
+    const logged = record({ speaker: line.speaker, text: line.text, ...(eventKey && {eventKey}), ...(line.unconfirmed && {unconfirmed:true}), ...(line.hasFiles && {hasFiles:true}), ...origin, ...(target && { to:target }), ...(bot === true ? { bot: true } : {}), ...(received.length ? { files:received } : {}), ...(line.called ? { called: true } : {}), ...(line.quotedAccount ? { quotedAccount: true } : {}), ...(line.room ? { room: line.room } : {}), ...(line.place ? { place: line.place } : {}), ...(line.uid ? { uid: line.uid } : {}), ...(line.owner || line.speaker === '星夢' ? { owner: line.owner === true } : {}), ...(line.viaSelf ? { viaSelf: true } : {}), ...(line.no ? { no: line.no } : {}) }) 
     if (line.viaSelf) viaSelfRooms?.add(line.room)
     const t = now().getTime()
     const previous = lastMine.get(key)
@@ -2401,10 +2427,20 @@ ${tone.text}
   
   function groupAudience(room, checkName = true) {
     if (!room || room !== turnTo?.room) return
-    const namesake = checkName && readGroupLog(logFile).some(r => r.room === room && !r.mine && !r.voice &&
-      /^(?:晚晚|汀晚)(?:$|[（(【])/u.test(r.speaker?.trim()) && (Date.parse(r.at) < cut || deliveredIds.has(r.no)))
+    let namesake = false, singleNamesake = false
+    const cards = new Map()
+    if (checkName) for (const r of readGroupLog(logFile)) {
+      const at = Date.parse(r.at), uid = uidOf(r.uid)
+      if (r.room !== room || r.mine || r.voice || r.bot || r.viaSelf || r.shared || r.unconfirmed || r.estimated ||
+          !Number.isFinite(at) || !(at < cut || deliveredIds.has(r.no)) || !uid || uid.split(':')[0] !== room.split(':')[0]) continue
+      if (!cards.has(uid) || cards.get(uid).at <= at) cards.set(uid,{at,name:r.speaker?.trim()})
+    }
+    for (const {name} of cards.values()) {
+      if (/^(?:晚晚|汀晚)(?:$|[（(【])/u.test(name)) { namesake = true; break }
+      if (/^晚(?:$|[（(【])/u.test(name)) singleNamesake = true
+    }
     const visible = new Map([...targets].filter(([id, value]) => value && deliveredIds.has(Number(id))))
-    return { all: s.wake?.mode === 'all', namesake, ...(visible.size && { targets:visible, mention:isOn('mech:qqmention') }) }
+    return { all: s.wake?.mode === 'all', namesake, ...(singleNamesake && !namesake && { singleNamesake }), ...(visible.size && { targets:visible, mention:isOn('mech:qqmention') }) }
   }
   const shownEchoes = new Map()
   
@@ -2452,7 +2488,7 @@ ${tone.text}
   return { songs, songHistory, ownerLine, originLine, groupAudience, echoes, replyLinks, recentMine, retorts, ownerSetWake, wakeNotice: () => wakeNotice, viaSelfFact,
     
     roomFiles: (room) => isRoom(room) ? readGroupLog(logFile).filter(r => r.room === room && Array.isArray(r.files)).flatMap(r => r.files) : [],
-    hear, send: sendOut, sayFromElsewhere, setWake, ownerSetMode, ownerResetTurns, showWake, idleTick, hookTick, assocTick, history, tell, chatLines, takeRecall, feelDue: ids => ids.some(id => feelIds.has(id)), ownerQuestions: () => questions, quoteCheck: () => quoteCheck, turnRoom: () => turnTo?.room ?? '', turnTo: () => (turnTo ? { ...turnTo } : null), postTo: (text, to, extra) => post(text, '', to, extra), noteMine: (text, to) => record({ speaker: '你', text: String(text ?? '').trim(), mine: true, ...(to?.room ? {room:to.room} : {}), ...(to?.place ? { place: to.place } : {}) }), state: s, dispose: () => { clearTimeout(waiting); clearInterval(idleTimer); queue.length = 0; collecting(); try { offTokens?.() } catch { /* 公開版省略內部註記 */ } } }
+    hear, send: sendOut, sayFromElsewhere, setWake, ownerSetMode, ownerResetTurns, showWake, idleTick, hookTick, assocTick, history, tell, chatLines, takeRecall, feelDue: ids => ids.some(id => feelIds.has(id)), ownerQuestions: () => questions, quoteCheck: () => quoteCheck, episodeBatch: () => turnTo && s.running ? episodeBatch.slice() : [], turnRoom: () => turnTo?.room ?? '', turnTo: () => (turnTo ? { ...turnTo } : null), postTo: (text, to, extra) => post(text, '', to, extra), noteMine: (text, to) => record({ speaker: '你', text: String(text ?? '').trim(), mine: true, ...(to?.room ? {room:to.room} : {}), ...(to?.place ? { place: to.place } : {}) }), state: s, dispose: () => { clearTimeout(waiting); clearInterval(idleTimer); queue.length = 0; collecting(); try { offTokens?.() } catch { /* 公開版省略內部註記 */ } } }
 }
 
 

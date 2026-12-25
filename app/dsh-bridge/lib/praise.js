@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { BRIDGE_DIR, quoteBody } from './paths.js'
+import { BRIDGE_DIR, quoteBody, quoteText } from './paths.js'
 
 export const PRAISE_FILE = path.join(BRIDGE_DIR, 'praises.json')
 
@@ -57,7 +57,7 @@ export function notePraise({ said = '', her = '', heard = '', where = '', file =
 
 
 export function herBurst(rows = [], body = '', quoted = false) {
-  const want = flat(body)
+  const want = quoted ? quoteText(body) : flat(body)
   if (!want) return null
   const matches = r => r.mine && (quoted ? quoteBody(r.text) === want : flat(r.text).startsWith(want.slice(0, 30)))
   const i = rows.findLastIndex(matches)

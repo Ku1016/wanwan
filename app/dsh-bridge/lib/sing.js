@@ -11,7 +11,7 @@ import { gpuFreeMb, herModel as savedHerModel, herParams, killJobProcs, listJobs
 import { allowedAudio } from './hear.js'
 import { songRefs, videoPath } from './toolbox.js'
 import { XIAXI_ROOT } from './social.js'
-import { songEvidence, songQuestionJobs } from './group-song.js'
+import { songEvidence, songKey, songQuestionJobs } from './group-song.js'
 
 const JOB_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'scripts', 'sing-job.js')
 
@@ -41,13 +41,13 @@ function hhmm(t) {
 }
 
 
-function postedSongs(jobs,room,p,now,outbox) {
+function postedSongs(jobs,room,p,now,outbox,within = HER_SING.noteMs) {
   const result = new Map()
   let files
   for (const job of jobs) {
     if (job.status!=='done' || !Array.isArray(job.sent) || !/^[a-z0-9_-]+$/iu.test(job.id ?? '')) continue
     for (const s of job.sent) {
-      if (!Number.isFinite(s?.at) || s.at>now || now-s.at>=HER_SING.noteMs ||
+      if (!Number.isFinite(s?.at) || s.at>now || now-s.at>=within ||
         !Number.isFinite(job.finishedAt) || s.at<job.finishedAt || s.at<=result.get(job)) continue
       if (Object.hasOwn(job.sentRooms ?? {},room)) {
         if (job.sentRooms[room]===s.at) result.set(job,s.at)
@@ -62,6 +62,25 @@ function postedSongs(jobs,room,p,now,outbox) {
 }
 
 
+const elsewhere = (s, job) => s?.to === '星夢的私訊' || Boolean(job.away?.includes(s?.at))
+
+
+const sentHere = (job, posted) => posted.has(job) || (job.sent?.some((s) => !elsewhere(s, job)) ? null : false)
+
+const unsentText = (job, posted) => job.status === 'done' && sentHere(job, posted) === false
+  ? `「${String(job.title ?? '').slice(0, 30)}」唱好了，還沒發${job.sent?.length ? '到這個群' : ''}（job ${job.id}）` : ''
+
+
+
+export function unsentSongs({ p = singPaths(), room, now = Date.now, history } = {}) {
+  const t = now(), since = t - HER_SING.noteMs
+  const jobs = listJobs(p, Infinity, since).filter((j) => j.by === 'her' && j.where?.kind === 'group' && j.where.to?.room === room && (j.finishedAt ?? 0) > since)
+  const posted = postedSongs(jobs, room, p, t, () => history?.(room)?.outbox?.() ?? [])
+  const left = jobs.filter((j) => unsentText(j, posted))
+  return { line: left.length ? `（你的翻唱：${left.map((j) => unsentText(j, posted)).join('；')}。）` : '', fresh: left.some((j) => t - j.finishedAt < HER_SING.holdMs) }
+}
+
+
 
 
 export function singLine({ p = singPaths(), isAlive = alive, now = Date.now, dmOnly = false, room = null, history, proof, status = false } = {}) {
@@ -69,13 +88,19 @@ export function singLine({ p = singPaths(), isAlive = alive, now = Date.now, dmO
   
   const all = listJobs(p, Infinity)
   const line = waitingOf(p,all).map(x=>x.id)
-  const visible = room && (status || proof?.status || proof?.aim) ? all : all.slice(0,SING.jobs)
+  const visible = room ? all : all.slice(0,SING.jobs)
   const jobs = visible.filter((j) => j.by === 'her' && (!dmOnly || j.where?.kind === 'dm') && (room === null || (room && j.where?.kind === 'group' && j.where.to?.room === room)))
+  let log
+  const outbox = () => (log ??= history?.(room))?.outbox?.() ?? []
+  const posted = room ? postedSongs(jobs,room,p,t,outbox) : null
   
   function active(j) {
     if ((j.status === 'running' && isAlive(j.pid)) || (j.status === 'queued' && t - (j.createdAt ?? 0) < 60_000)) return `${name(j)}${j.until === 'key' ? '正在量音域' : '正在唱'}${j.step ? `（${j.step}）` : ''}`
     if (j.status === 'checked' && t - (j.createdAt ?? 0) < HER_SING.noteMs) return `${name(j)}量好音域了，在等你決定，還沒開始唱（job ${j.id}）`
-    if ((room || dmOnly) && j.status === 'done' && !j.sent?.length && t - (j.finishedAt ?? j.createdAt ?? 0) < HER_SING.noteMs) return `${name(j)}唱好了，還沒發（job ${j.id}）`
+    if (j.status === 'done' && t - (j.finishedAt ?? j.createdAt ?? 0) < HER_SING.noteMs) {
+      if (room) return unsentText(j, posted)
+      if (dmOnly && !j.sent?.length) return `${name(j)}唱好了，還沒發（job ${j.id}）`
+    }
     if (j.status === 'waiting') return `${name(j)}排隊等${j.until === 'key' ? '量音域' : '唱'}（第 ${line.indexOf(j.id) + 1} 個）`
     return ''
   }
@@ -86,9 +111,8 @@ export function singLine({ p = singPaths(), isAlive = alive, now = Date.now, dmO
   }
   let state = items.size ? `（你的翻唱：${[...items.values()].join('；')}。）` : ''
   if (dmOnly || !room || !(status || proof?.aim || proof?.status)) return state
-  const log = history?.(room)
+  log ??= history?.(room)
   if (!log) return state
-  const posted = postedSongs(jobs,room,p,t,log.outbox)
   const focus = songQuestionJobs(proof?.aim,[...items.keys(),...posted.keys()])
   const evidence = songEvidence({room,...log,now:t,jobs,proof,focus})
   if (focus?.plural && !status && !evidence?.mine?.length) {
@@ -448,7 +472,7 @@ export function singTool({ where = () => ({ kind: 'dm' }), history, send, p = si
       if (!source) return fail('這個路徑不是給你的音檔，或檔案已經不在了。')
       sec = await probe(source)
       if (sec != null && sec > HER_SING.maxSec) return fail(`這個音檔有 ${mmss(sec)}，超過 ${HER_SING.maxSec / 60} 分鐘，不唱。`)
-      title = path.basename(source)
+      title = String(args.name ?? '').trim().slice(0, 60) || path.basename(source) 
     } else if (at.kind === 'dm' && raw.trim()) {
       return sourceFail(exec, '填入的值不是可用的 BV 號或網址。check 收 B 站 BV 號、B 站或 YouTube 影片網址，或收到的音檔路徑。')
     } else return fail('給 bvid（B 站的 BV 號或網址）、url（YouTube 網址），或 path（別人傳給你的音檔路徑）。')
@@ -493,15 +517,21 @@ export function singTool({ where = () => ({ kind: 'dm' }), history, send, p = si
     const text = String(args.text ?? '').trim() 
     
     const at = where(exec) ?? { kind: 'dm' }
-    const r = await send({ ...job, where: at }, text, namedSong(path.join(p.jobs, job.id, job.out ?? 'song.mp3'), String(args.name ?? '').trim() || job.title))
+    const name = String(args.name ?? '').trim()
+    const audio = namedSong(path.join(p.jobs, job.id, job.out ?? 'song.mp3'), name || job.title)
+    const r = await send({ ...job, where: at }, text, audio)
     
     if (r?.ok) {
       const dir = path.join(p.jobs, job.id), j = readJob(dir) ?? job
       const time = now(), room = at.kind==='group' && at.to?.room
-      const sent = [...(j.sent ?? []), {at:time,to:at.kind==='group' ? at.to?.place || '群' : '星夢的私訊'}]
       
-      const original = /^qq:\d+$/.test(room) && j.where?.kind==='group' && j.where.to?.room===room
-      writeJob(dir, { ...j, sent, ...(original && {sentRooms:{...j.sentRooms,[room]:time}}) })
+      
+      const own = j.where?.kind==='group' && j.where.to?.room
+      const original = Boolean(room) && own===room, away = Boolean(room && own) && own!==room
+      
+      const alias = original && name && path.basename(audio).match(/^(.+)\(晚晚\)\.[^.]+$/u)?.[1]
+      const sent = [...(j.sent ?? []), {at:time,to:at.kind==='group' ? at.to?.place || '群' : '星夢的私訊', ...(alias && {alias})}]
+      writeJob(dir, { ...j, sent, ...(original && {sentRooms:{...j.sentRooms,[room]:time}}), ...(away && {away:[...(j.away ?? []), time]}) })
     }
     return r
   }
@@ -511,6 +541,21 @@ export function singTool({ where = () => ({ kind: 'dm' }), history, send, p = si
     if (!job) return fail('找不到這個工作（job 照開始時給你的抄）。')
     const r = await stopJob(job.id, { p, by: '汀晚自己', extra: { told: 'stopped' }, kill, now })
     return r.ok ? { ok: true, note: `${r.note}要再唱得重新 check。` } : fail(r.note)
+  }
+  
+  
+  
+  function sungBefore(name, room) {
+    const words = name.replace(/[(（]晚晚[)）]/gu, ' ').replace(/\.(?:mp3|m4a|wav|flac|ogg|opus|aac)$/iu, '').split(/[\s\-—_,，、的《》〈〉「」『』]+/u).map(songKey).filter(Boolean)
+    const t = now(), when = (at) => new Date(at + 8 * 3600000).toISOString().slice(5, 16).replace('T', ' ')
+    const past = (j) => ['done', 'failed', 'stopped'].includes(j.status) || (j.status === 'checked' && t - (j.createdAt ?? 0) >= HER_SING.noteMs)
+    const found = !words.length ? [] : listJobs(p, Infinity).filter((j) => j.by === 'her' && j.where?.kind === 'group' && j.where.to?.room === room && past(j)
+      && [j.title, ...(j.sent ?? []).map(s => s.alias)].some(title => title && words.every(w => songKey(title).includes(w))))
+    const jobs = [...found.filter((j) => j.status === 'done'), ...found.filter((j) => j.status !== 'done')].slice(0, 5)
+    const posted = postedSongs(jobs, room, p, t, () => history?.(room)?.outbox?.() ?? [], Infinity)
+    const sent = (j) => ({ true: '發過', null: '有發過的紀錄，沒有群號可核對是不是這裡' }[sentHere(j, posted)] ?? `還沒發${j.sent?.length ? '到這個群' : ''}`)
+    const state = (j) => ({ done: `唱好了，${sent(j)}`, failed: `沒唱成（${j.error}）`, stopped: '停掉了' }[j.status] ?? '量好音域，沒有唱')
+    return jobs.map((j) => `「${j.title}」${when(j.finishedAt ?? j.createdAt ?? 0)} ${state(j)}（job ${j.id}）`).join('\n')
   }
   
   function status() {
@@ -526,7 +571,7 @@ export function singTool({ where = () => ({ kind: 'dm' }), history, send, p = si
   }
   return {
     name: 'sing',
-    description: '用你的聲音翻唱一首歌（本機顯示卡做；一次只做一首，一首唱完發出去才輪下一首〔星夢定的；前一首量好或唱好 10 分鐘內沒唱、沒發，就不再等它〕；別首在跑或在等時叫 check 會排隊〔最多排 5 首〕，輪到了自己開始）。action=check 給 bvid（B 站 BV 號或網址）、url（YouTube 網址）或 path（別人傳給你的音檔路徑），先拆人聲、量原唱的音域，量好就照算好的調自己接著唱，同時告訴你轉幾調、有多少音高過或低過你唱過的、現在到哪一步（量出來不像在唱歌、或顯示卡不夠時不會自己唱）；' +
+    description: '用你的聲音翻唱一首歌（本機顯示卡做；一次只做一首，一首唱完發出去才輪下一首〔星夢定的；前一首量好或唱好 10 分鐘內沒唱、沒發，就不再等它〕；別首在跑或在等時叫 check 會排隊〔最多排 5 首〕，輪到了自己開始）。action=check 給 bvid（B 站 BV 號或網址）、url（YouTube 網址）或 path（別人傳給你的音檔路徑），要有人聲的原唱（伴奏量不出音高），先拆人聲、量原唱的音域，量好就照算好的調自己接著唱，同時告訴你轉幾調、有多少音高過或低過你唱過的、現在到哪一步（量出來不像在唱歌、或顯示卡不夠時不會自己唱）；' +
       'action=render 給 job 開始唱（可給 key 換調；量完沒有自己開始的那首才用得到），唱好告訴你檔案；action=send 給 job，把歌發到你現在在的地方（群組那段發到正在聊的那個群，私訊那段發給星夢），要附一句話就給 text；action=status 看現在唱到哪；' +
       'action=stop 給 job，停掉正在量音域、正在唱或排著隊的那首（做到一半的不留，要再唱得重新 check；星夢也可以在工作台停，停了會告訴你）。想換調或不唱，就 stop 停掉再重新 check；發不發、停不停都是你決定。',
     parameters: {
@@ -539,7 +584,7 @@ export function singTool({ where = () => ({ kind: 'dm' }), history, send, p = si
         job: { type: 'string', description: 'render／send／stop：量音域時給你的工作編號。' },
         key: { type: 'integer', minimum: -12, maximum: 12, description: 'render：轉幾個半音；不給就照量音域時算的。' },
         text: { type: 'string', description: 'send：跟歌一起發的那句話；不給就只發歌。' },
-        name: { type: 'string', description: 'send：歌名，發出去的檔名是「歌名(晚晚).mp3」；不給就用影片標題。' },
+        name: { type: 'string', description: '歌名。send：發出去的檔名是「歌名(晚晚).mp3」，不給就用影片標題；check 給 path 時當標題；status：在群裡另外列出這個群以前叫過、歌名對得上的。' },
       },
       required: ['action'],
     },
@@ -555,7 +600,11 @@ export function singTool({ where = () => ({ kind: 'dm' }), history, send, p = si
         if (args.action === 'send') return await sendOut(args, exec)
         if (args.action === 'status' && exec?.groupRoom != null) {
           if (!exec.groupRoom || where(exec)?.to?.room !== exec.groupRoom) return fail('無法核對目前的群組。')
-          return { ok: true, note: singLine({ room: exec.groupRoom, p, isAlive, now, history, status:true }) || '本群目前沒有進行中或近期唱好待發的工作。' }
+          
+          const state = singLine({ room: exec.groupRoom, p, isAlive, now, history, status:true }) || '本群目前沒有進行中或近期唱好待發的工作。'
+          const name = String(args.name ?? '').trim(), before = name && sungBefore(name, exec.groupRoom)
+          if (!name) return { ok: true, note: state }
+          return { ok: true, note: `${state}\n${before ? `本群以前叫過、歌名對得上「${name}」的（唱好的在前）：\n${before}` : `本群的翻唱紀錄裡沒有找到歌名對得上「${name}」的。`}` }
         }
         if (args.action === 'status') return status()
         if (args.action === 'stop') return await stopIt(args)

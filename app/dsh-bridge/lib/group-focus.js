@@ -1,6 +1,6 @@
 
 import { toTw } from './tw.js'
-import { HAND_TYPED_QQ, UNCONFIRMED_QQ } from './paths.js'
+import { bracketEnds, HAND_TYPED_QQ, UNCONFIRMED_QQ } from './paths.js'
 
 
 export const COMMON = new Set('的了是我你他她它們们這这那就不也都還还在有沒没要會会能說说什麼么怎樣样個个一下吧呢啊嗎吗呀哈喔哦欸誒嘛啦著着到得很太再又才把被給给讓让跟和對对好來来去看想做過过可以只而且所因為为但如果然後后時时候裡里上中下多少大小點点些啥咋真行嗯唄呗'.split(''))
@@ -14,6 +14,20 @@ export const GROUP_TAG = /（(?:QQ|DC)・(?:[^（）\n]|（[^（）\n]*）)*）/
 const QUOTE = /^（回覆\s*(.+?)那則(?:「[^\n]*?」)?(?:，[^）\n]*)?）\s*/u
 const FILES = /（你們這一串在講的圖：[^）]*）|（傳了[^）]*）|\[(?:檔案|表情包|圖片|語音|影片|附件)[^\]]*\]/gu
 const NAME = /[@＠][^\s，。！？、：,!?;；]+/gu
+
+
+export function authoredRanges(text,ranges) {
+  if (!Array.isArray(ranges) || typeof text!=='string') return []
+  let last=0
+  for (const pair of ranges) {
+    if (!Array.isArray(pair) || pair.length!==2) return []
+    const [start,end]=pair
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start<last || start>=end || end>text.length ||
+        !text.slice(start,end).isWellFormed()) return []
+    last=end
+  }
+  return ranges
+}
 
 
 export function newWords(text) {
@@ -536,13 +550,86 @@ export function namedRequest(text) {
 }
 
 
+export function withoutMediaNames(raw, gap = ' ') {
+  const text = String(raw ?? '')
+  if (!text.includes('[')) return text
+  const labels = /\[(?:檔案|表情包|貼圖|表情)(?=[:：\]])/gu
+  const ends = bracketEnds(text)
+  let match, from = 0, result = ''
+  while ((match = labels.exec(text))) {
+    const end = ends.get(match.index)
+    if (!end) continue
+    result += text.slice(from, match.index) + gap
+    from = labels.lastIndex = end
+  }
+  return result + text.slice(from)
+}
+
+
+export function unquotedRanges(text) {
+  const ends={'「':'」','『':'』','“':'”','‘':'’','"':'"',"'":"'",'\x60':'\x60','《':'》'}
+  const ranges=[], stack=[]
+  let start=0, leading=true
+  for (let i=0;i<text.length;i++) {
+    const ch=text[i]
+    if (leading && ch==='>') {
+      if (!stack.length && start<i) ranges.push([start,i])
+      if (text.startsWith('>>>',i)) return ranges
+      const end=text.indexOf('\n',i)
+      if (end<0) return ranges
+      i=end
+      start=i+1
+      continue
+    }
+    if (ch==='\n' || ch==='\r') leading=true
+    else if (!/[ \t]/u.test(ch)) leading=false
+    if (ch==="'" && /[a-z0-9]/i.test(text[i-1] ?? '') && /[a-z0-9]/i.test(text[i+1] ?? '')) continue
+    if (stack.at(-1)===ch) {
+      stack.pop()
+      if (!stack.length) start=i+1
+    } else if (ends[ch]) {
+      if (!stack.length && start<i) ranges.push([start,i])
+      stack.push(ends[ch])
+    }
+  }
+  if (!stack.length && start<text.length) ranges.push([start,text.length])
+  return ranges
+}
+
+
+export function outsideQuotes(text) {
+  return unquotedRanges(text).map(([a,b])=>text.slice(a,b)).join(' ')
+}
+
+
+export function callsWan(text, to) {
+  if (to?.re || to?.at?.length) return false
+  const original = withoutMediaNames(text).trim().replace(FILES, ' ')
+  if (QUOTE.test(original) || /（轉發了/u.test(original)) return false
+  const raw = outsideQuotes(original).trim()
+  if (!raw.includes('晚') || /[@＠]/u.test(raw)) return false
+  const words = newWords(raw).replace(REPORTED, '$1').replace(/（[^）]*）/gu, '').trim()
+  const compact = words.replace(/[\s,，。.!！?？~～…、:：]/gu, '')
+  if (/^(?:我說|我说|我叫|叫你|喂|欸|誒|诶|哎)?晚[啊呀欸誒诶嘛呢喔哦啦]*$/u.test(compact)) return true
+  const start = words.replace(/^(?:喂|欸|誒|诶|哎)[，,\s]*/u, '')
+  if (/^晚[啊呀欸誒诶喔哦啦]*[，,。！!？?：:、~～…\s]+\S/u.test(start)) return true
+  if (/^晚(?:在[嗎吗不]|還在[嗎吗]|还在[嗎吗]|有空[嗎吗]|[幫帮]我|麻[煩烦][你妳]|可以[幫帮]|能不能|可不可以|[能請请][幫帮]我|[你妳](?:[還还]在[嗎吗]|在|有|能|可以|[覺觉]得|知[道不]|怎[麼么]|[記记]得))/u.test(start)) return true
+  const tail = /[，,。！？!?、\s]+晚[啊呀欸誒诶喔哦啦！!？?。~～]*$/u.exec(words)
+  if (!tail || /(?:[他她我別别][^，,。！？!?]*[問问說说喊叫]|轉述|转述|原話|原话|[：:])/u.test(words)) return false
+  return /[？?]/u.test(tail[0][0]) || /(?:[嗎吗呢]|在不在|好不好|行不行|[？?])$/u.test(words.slice(0,tail.index))
+}
+
+
 export function callsByName(line) {
   if (!line.called) return false
   if (line.named !== undefined) return line.named
   if (typeof line.to?.named === 'boolean') return line.to.named
-  const other = line.to?.re || line.to?.at?.length
-  if (other) return namedRequest(line.text).named
-  const words = toTw(newWords(line.text))
+  if (line.wanSingle) return true
+  const other = line.mentionedOther || line.wanDirected || line.to?.re || line.to?.at?.length
+  const body = withoutMediaNames(line.text)
+  if (other) return namedRequest(body).named
+  if (callsWan(body)) return true
+  const words = toTw(newWords(body))
   const name = /^(?:晚晚|汀晚|小晚子|阿晚|夜晚)/u.exec(words)
   if (!name) {
     const tail = /[，,。！!？?：:\s](?:晚晚|汀晚|小晚子|阿晚)[！!？?。]*$/u.exec(words)
@@ -602,7 +689,7 @@ export function addressedText(line) {
 
 
 export function otherWanwan(line) {
-  if (!line || line.poke || line.quotedSelf || line.quotedAccount) return false
+  if (!line || line.poke || line.quotedSelf || line.quotedAccount || line.wanSingle) return false
   
   if (line.to && (addressedToHer(line) || (line.to.re !== 'other' && !line.to.at?.includes('other')))) return false
   const text = String(line.text ?? '').trim(), quote = QUOTE.exec(text)
@@ -616,8 +703,9 @@ export function otherWanwan(line) {
 
 
 export function mentionsHer(line) {
-  const body = String(line?.text ?? '').trim().replace(QUOTE, '').replace(FILES, ' ')
-  return /晚晚|汀晚|小晚子|阿晚/u.test(body) && !otherWanwan(line)
+  const text = withoutMediaNames(line?.text)
+  const body = text.trim().replace(QUOTE, '').replace(FILES, ' ')
+  return line?.wanSingle === true || (!line?.mentionedOther && !line?.wanDirected && callsWan(text, line?.to)) || (/晚晚|汀晚|小晚子|阿晚/u.test(body) && !otherWanwan(line))
 }
 
 
@@ -667,15 +755,24 @@ export function unsolicitedPictureComment(said, line, batch) {
 
 export function addressLine(line, audience) {
   if (!line || line.poke || !line.id) return line
-  const src = audience?.targets?.get(line.id)
-  if (src && src.speaker === line.speaker && (src.text === line.text || (line.cut && src.text.startsWith(line.text + '\n')))) {
+  const candidate = audience?.targets?.get(line.id)
+  const src = candidate && candidate.speaker===line.speaker && (candidate.text===line.text ||
+    (line.cut && candidate.text.startsWith(line.text+'\n'))) ? candidate : null
+  const sameName = audience?.namesake || audience?.singleNamesake
+  if (src?.wanSingle) return { ...line, wanSingle:true, ...(sameName && {address:'（「晚」指誰未確認）'}) }
+  
+  if (src?.wanDirected) line = { ...line, wanDirected:true }
+  const single = sameName && !line.mentionedOther && !line.wanDirected && callsWan(line.text, line.to)
+  if (src?.to) {
     const current = { ...line, to: src.to, named:src.named }
     if (otherWanwan(current)) return { ...current, address:otherAddress(current) }
+    if (single && !src.to.re && !src.to.at?.length) return { ...current, address: '（「晚」指誰未確認）' }
     if (!src.to.re && !src.to.at && audience.namesake && /晚晚/u.test(newWords(line.text)) && !/汀晚|小晚子|阿晚|夜晚/u.test(newWords(line.text)))
       return { ...current, address: '（「晚晚」指誰未確認）' }
     return { ...current, direction: addressNote(current, audience.mention) }
   }
   if (otherWanwan(line)) return line
+  if (single && !line.quotedSelf) return { ...line, address: '（「晚」指誰未確認）' }
   const quote = QUOTE.exec(line.text), body = line.text.replace(QUOTE, '').replace(FILES, ' ').trim()
   if (directToHer(quote, body) || quote?.[1] === HAND_TYPED_QQ) return line
   const words = newWords(line.text)
@@ -695,6 +792,7 @@ export function audienceFact(lines, audience, text = '') {
 
 
 export function otherAddress(line) {
+  if (line?.wanSingle) return line.address || ''
   if (otherWanwan(line)) return '（對另一位同名群友說）'
   if (line?.address) return line.address
   if (line?.to) return (line.to.re || line.to.at?.length) && !addressedToHer(line) ? addressNote(line) : ''
@@ -723,7 +821,9 @@ export function ownerQuestions(lines, room) {
   const found = []
   for (const line of lines) {
     if (line.room !== room || line.owner !== true || line.called !== true || line.idle || otherAddress(line)) continue
-    const text = newWords(line.text), words = toTw(text)
+    
+    const own = line.wanRanges?.map(([a,b])=>line.text.slice(a,b)).join(' ')
+    const text = newWords(line.wanSingle ? own ?? outsideQuotes(line.text) : line.text), words = toTw(text)
     const recentRoom = speechRoom(line, words)
     if (!recentRoom && !/私訊|私聊|私信|私下|舊事|上次|上回|那次|那天|之前|以前|昨[日天晚]|前天|前幾天|上週|上星期|上禮拜|(?:[說講聊提]|答應)過|剛才|剛剛(?!好)|剛[說講提]|還記得|記不記得|記得嗎|回想|回憶|想得起|想起來|[查翻找]一?下記憶|[查翻找]記憶|約好|交[代待]過|\d{1,2}月\d{1,2}[日號]|\d{1,2}[-/]\d{1,2}/.test(words)) continue
     found.push({ at: new Date(line.at).toISOString(), speaker: line.speaker, text, ...(recentRoom && { recentRoom }) })

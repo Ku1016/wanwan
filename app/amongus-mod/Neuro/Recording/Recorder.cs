@@ -44,8 +44,11 @@ public sealed class Recorder : MonoBehaviour
         string recordingsDirectory = Path.Combine(Paths.PluginPath, "NeuroRecordingsHuman");
 #endif
         if (!Directory.Exists(recordingsDirectory)) Directory.CreateDirectory(recordingsDirectory);
-        _filePath = Path.Combine(recordingsDirectory, $"{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}.gymbag2");
-        _fileStream = new FileStream(_filePath, FileMode.Create);
+        // 檔名是秒數，同一秒開兩次會撞名：換一個名字、只建新檔，不截斷已經有的錄影（那是訓練資料）
+        string stamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+        _filePath = Path.Combine(recordingsDirectory, $"{stamp}.gymbag2");
+        for (int n = 2; File.Exists(_filePath); n++) _filePath = Path.Combine(recordingsDirectory, $"{stamp}-{n}.gymbag2");
+        _fileStream = new FileStream(_filePath, FileMode.CreateNew);
 
         WriteAndFlush(Frame.Now(true));
         Frame.Cleanup();

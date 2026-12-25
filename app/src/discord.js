@@ -3,6 +3,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { sourceKey, withdraw } from '../dsh-bridge/lib/withdrawals.js';
 import { ChannelType, Client, Events, GatewayIntentBits, MessageFlags, Partials } from 'discord.js';
 import { takeTone, verifyOnce, voiceNote } from './providers/voice.js';
 import { asksToLeave, createOpener, createVoiceChannel, createVoiceKeeper, createVoiceRecorder, INTERJECT, ownerLines, roomTail, staleVoiceChannels, toneFact, toneStreak, watchVoiceJoins, watchVoiceRequests } from './providers/discord-voice.js';
@@ -13,8 +14,8 @@ import { voiceTones } from '../dsh-bridge/lib/index.js';
 import { createVoiceWake, GROUP_LOG_FILE, GROUP_STATE_FILE, readGroupLog, summarizeGroup } from '../dsh-bridge/lib/group.js'; 
 import { config } from './config.js';
 import { benchNotice } from '../scripts/view-auth.js';
-import { askFish, burstGap, createGroupDelivery, callNames, callsHer, drainOutbox, failedNote, fishBody, fishParts, FISH_GROUP_OUTBOX_FILE, FISH_OUTBOX_FILE, notOwner, outboxStart, reactFish, tellGroup, warmFish } from './providers/fish-bridge.js';
-import { docsOf, fetchMedia, forwardedOf, forwardLine, MEDIA_MAX, mediaOf, quoteLine, skippedOf } from './providers/discord-media.js';
+import { askFish, burstGap, createGroupDelivery, callNames, callsHer, discordGroupSource, drainOutbox, failedNote, fishBody, fishParts, FISH_GROUP_OUTBOX_FILE, FISH_OUTBOX_FILE, notOwner, outboxStart, reactFish, tellGroup, warmFish } from './providers/fish-bridge.js';
+import { discordAddress, docsOf, fetchMedia, forwardedOf, forwardLine, MEDIA_MAX, mediaOf, quoteLine, skippedOf } from './providers/discord-media.js';
 import { picked, roomSnapshot, writeStatus } from './providers/bridges.js';
 
 const log = (msg) => console.log(`[${new Date().toLocaleTimeString()}] ${msg}`);
@@ -34,7 +35,7 @@ log('Discord 只送這次啟動後的新私訊和群訊，之前沒送出的不�
 const client = new Client({
   
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.DirectMessages, GatewayIntentBits.GuildVoiceStates],
-  partials: [Partials.Channel], 
+  partials: [Partials.Channel, Partials.Message], 
 });
 
 
@@ -63,6 +64,18 @@ const deliverGroup = createGroupDelivery({
   send: (msg, options) => tellGroup({ ...fishBody(msg, ownerId), quotedSelf: msg.quotedSelf === true, quotedRoom: msg.quotedRoom, sourceText: msg.sourceText, bot: msg.bot, ...(msg.missed ? { missed: msg.missed } : {}) }, options),
 });
 
+
+function removed(messages) {
+  const keys=[]
+  for (const m of messages) {
+    if (m.channel?.type===ChannelType.DM ? m.channel.recipientId!==ownerId : !chans().includes(m.channelId)) continue;
+    keys.push(sourceKey('dc:'+m.channelId,m.id));
+  }
+  withdraw(path.dirname(GROUP_LOG_FILE),'dc',keys,log);
+}
+client.on(Events.MessageDelete, m => removed([m]));
+client.on(Events.MessageBulkDelete, batch => removed(batch.values()));
+
 client.on(Events.MessageCreate, (message) => {
   
   if (message.author.id === client.user.id) return;
@@ -82,7 +95,7 @@ client.on(Events.MessageCreate, (message) => {
     text: '',
   };
   if (msg.isDM) return prepareMessage(message, msg);
-  msg.sourceText = String(message.content ?? '').replace(/<@!?\d+>/g, ' ');
+  Object.assign(msg, discordGroupSource(message.content, client.user.id, message.mentions.repliedUser?.id));
   msg.bot = Boolean(message.author.bot || message.webhookId);
   const original = messageParts(message);
   deliverGroup(msg.channelId, () => prepareMessage(message, { ...msg }, original), why => originalGroup(original, msg, why))
@@ -97,7 +110,7 @@ function originalGroup(original, msg, why) {
   const note = original.reply || original.fwd ? '（引用或轉發的內容沒收成）' : '';
   const text = [original.text, note].filter(Boolean).join('\n');
   if (!text && !missed.length) return null;
-  return { ...msg, text: text || '（傳了圖或檔）', missed,
+  return { ...msg, ...(note && {unconfirmed:true}), authored: original.authored, wanDirected: original.directed, wanSingle: original.single, text: text || '（傳了圖或檔）', missed,
     calledMe: msg.mentionsMe || msg.replyToMe || original.named };
 }
 
@@ -106,14 +119,19 @@ const mentionName = id => id === client.user.id ? '你' : id === ownerId ? '星�
 
 
 function mediaParts(message) {
-  const { text, files } = mediaOf(message, mentionName);
-  return { text, files: [...files, ...docsOf(message)].slice(0, MEDIA_MAX), missed: skippedOf(message) };
+  const authored = [];
+  const { text, files } = mediaOf(message, mentionName, authored);
+  return { text, authored, ...discordAddress(message.content), files: [...files, ...docsOf(message)].slice(0, MEDIA_MAX), missed: skippedOf(message) };
 }
 
 
 function messageParts(message) {
   const base = mediaParts(message), fwd = forwardedOf(message);
-  return { ...base, named: callsHer(base.text, [client.user.username, ...callNames()]),
+  const tagged = base.tagged ?? /<@[!&]?\d+>/u.test(message.content);
+  const directed = Boolean(message.reference?.messageId || fwd || tagged);
+  const single = !directed && base.single;
+  const named = single || callsHer(base.text, [client.user.username, ...callNames()], directed || base.single!==undefined);
+  return { ...base, directed, single, named,
     reply: message.reference?.messageId, fwd: fwd && mediaParts(fwd) };
 }
 
@@ -121,6 +139,8 @@ function messageParts(message) {
 async function prepareMessage(message, msg, original = messageParts(message)) {
   
   msg.text = original.text;
+  
+  if (original.reply || original.fwd) msg.unconfirmed=true;
   let files = [...original.files];
   const missed = [...original.missed];
   
@@ -137,6 +157,7 @@ async function prepareMessage(message, msg, original = messageParts(message)) {
       const inner = forwardedOf(ref); 
       msg.quotedSelf = !inner && ref.author?.id === client.user.id;
       if (msg.quotedSelf && ref.channelId) msg.quotedRoom = `dc:${ref.channelId}`;
+      if (!msg.isDM && msg.quotedSelf && ref.id===original.reply && ref.channelId===msg.channelId) delete msg.unconfirmed;
       const p = mediaParts(inner ?? ref);
       missed.push(...p.missed);
       msg.text = [quoteLine(inner ? `${nameOf(ref)}轉發的` : nameOf(ref), p.text, p.files.length), msg.text].filter(Boolean).join('\n');
@@ -154,7 +175,11 @@ async function prepareMessage(message, msg, original = messageParts(message)) {
   
   if (!msg.isDM) {
     if (message.guild) talkGuild = message.guild; 
-    msg.calledMe = msg.mentionsMe || msg.replyToMe || callsHer(msg.text, [client.user.username, ...callNames()]); 
+    const offset = msg.text.length - original.text.length;
+    msg.authored = msg.text.endsWith(original.text) ? original.authored.map(([a,b]) => [a+offset,b+offset]) : [];
+    msg.wanDirected = original.directed;
+    msg.wanSingle = original.single;
+    msg.calledMe = msg.mentionsMe || msg.replyToMe || original.named; 
     if (msg.calledMe) message.channel.sendTyping().catch(() => {}); 
     log(`💬 群組 ${msg.authorName}：${msg.text.slice(0, 80)}`);
     const got = await getFiles(); 
@@ -181,7 +206,7 @@ async function prepareMessage(message, msg, original = messageParts(message)) {
   let n = 0;
   
   
-  askFish({ ...fishBody(msg, ownerId), ...(got.missed ? { missed: got.missed } : {}), ...(voiceCh?.inChannel() ? { inVoice: true } : {}) }, { onSay: async (text, quote, voice) => { 
+  askFish({ ...fishBody(msg, ownerId), eventKey: sourceKey('dc:dm',msg.messageId), ...(got.missed ? { missed: got.missed } : {}), ...(voiceCh?.inChannel() ? { inVoice: true } : {}) }, { onSay: async (text, quote, voice) => { 
     if (voice) { await sayVoice(message.channel, text, '回覆', voice); n++; return; }
     for (const [k, part] of fishParts(text).entries()) await reply(part, n++, quote && k === 0);
   } })

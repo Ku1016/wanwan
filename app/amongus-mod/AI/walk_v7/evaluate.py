@@ -1,0 +1,288 @@
+"""FR-32　八版共同觀察與獨立走位。封存後重演才給分。"""
+from collections import Counter
+from dataclasses import replace
+from time import perf_counter_ns
+
+import torch
+from policy_v1 import exam
+from policy_v1.model import signature
+from policy_v1.schema import digest
+from walk_v4 import motion as m,evaluate as prior
+from walk_v5 import escape as raw,learn as prev
+from walk_v5.evaluate import safe,autonomous
+from walk_v6 import pauses as p
+from walk_v6.evaluate import first_difference,outcomes
+from . import escape as x,learn as l,scenes as s
+from .escape import METERED
+
+NAMES=('fixed','imitation','parent','v5_child','v6_child',*METERED)
+REFS=NAMES[2:-1]
+RULES={**prior.RULES,'primary':'v7_child-v7_control','first':1,'warm':10,'timed':100,
+       'pauses':p.WINDOW,'roles':dict(v5_child='joint',v6_child='prepaid',refund='spent',
+                                      v7_control='trim',v7_child='trim')}
+
+
+# 同權重的兩對角色必須綁定同一物件，指紋另外記錄執行規則。
+def versions(nets):
+    if (set(nets)!=set(NAMES) or nets['fixed'] is not None or
+            nets['refund'] is not nets['v6_child'] or nets['v5_child'] is not nets['v7_child'] or
+            type(nets['parent']) is not m.Policy or type(nets['imitation']) is not m.Policy):
+        raise ValueError('版本、共用權重或決策角色不符')
+    out={k:signature(nets[k]) for k in NAMES[1:3]}
+    for k in NAMES[3:]:
+        net=nets[k]
+        if type(net) is not raw.Adapter or signature(net.base)!=out['parent']:
+            raise ValueError('凍結骨幹或方向層不符')
+        out[k]=dict(model=signature(net),mode=RULES['roles'][k])
+    return dict(fixed='fixed',**out)
+
+
+# 在同一條給定路徑上讓各角色獨立結帳，核對路徑提供者的首選及策略機率。
+@torch.no_grad()
+def shadow(c,e,nets,owner):
+    h=imitation=None
+    rows=[]
+    meters={k:x.Meter() for k in METERED}
+    for i,(r,info) in enumerate(zip(e.rows,x.prefixes(c,e),strict=True)):
+        if not r.active:
+            h=imitation=None
+            for cash in meters.values():
+                cash.reset()
+            continue
+        info=replace(info,reset=info.reset or h is None)
+        inputs=x.features(r.obs)
+        parent,_,h=nets['parent'](inputs,h)
+        scores={'parent':parent}
+        votes={'fixed':r.obs[1],'parent':int(parent.argmax())}
+        if owner=='parent':
+            z,_,imitation=nets['imitation'](inputs,imitation)
+            votes['imitation']=int(z.argmax())
+        charges={}
+        for k in NAMES[3:]:
+            scores[k],charges[k]=x.adjust(k,parent,info,nets[k],meters.get(k))
+            votes[k]=int(x.pick(parent,scores[k],k!='v5_child'))
+        if (votes[owner]!=r.action or not all(r.obs[0]&(1<<a) for a in votes.values())
+                or float(scores[owner].log_softmax(-1)[r.action])!=r.logp):
+            raise ValueError('正式首選、機率、實採或遮罩不符')
+        rows.append((i,votes,info,r.obs[5]<2,scores,charges))
+    return rows
+
+
+# 以共同父代鎖定逐幀建議，另鎖定八條獨自走完的實採動作與路徑摘要。
+def forecast(c,nets,times=None):
+    games={k:x.rollout(c,nets[k],name=k,latency=None if times is None else times[k]) for k in NAMES}
+    rows=shadow(c,games['parent'],nets,'parent')
+    pred=dict(source=s.source(c),step_ms=m.CONTRACT['ms'],votes=[[r[0],r[1]] for r in rows],
+              accounts=digest([[vars(r[5][k]) for k in METERED] for r in rows]),
+              actions={k:[r.action for r in e.rows] for k,e in games.items()},
+              trajectory={k:digest([(r.obs,r.control,r.action,r.reason,r.reward,r.logp) for r in e.rows])
+                          for k,e in games.items()})
+    return pred,games,rows
+
+
+# 僅輸出計分前取得的預測與身分。
+def predict(cases,nets):
+    return dict(versions=versions(nets),games=[forecast(c,nets)[0] for c in cases])
+
+
+# 逐幀重算收支、階層決策和聯合最高項，未觸發及非連停另外核對。
+def drift(rows):
+    info=[r[2] for r in rows]
+    quiet=torch.tensor([r.raw is None for r in info])
+    normal=torch.tensor([r[3] for r in rows])
+    z={k:torch.stack([r[4][k] for r in rows]) for k in rows[0][4]}
+
+    # 相對父代時依該版本帳法核對，對照組和子代只比各自分布及建議。
+    def pair(a,b):
+        if a=='parent' and b in METERED:
+            result=l.audit(z[a],z[b],info,[r[5][b] for r in rows])
+        elif a=='parent' and b=='v6_child':
+            result=l.certify(z[a],z[b],info)
+        else:
+            result=prev.compare(z[a],z[b])
+        filtered=prev.compare(z[a][normal],z[b][normal])
+        actual=x.pick(z['parent'],z[b],b!='v5_child')
+        if actual.tolist()!=[r[1][b] for r in rows]:
+            raise ValueError('分布與正式首選不同')
+        result.update(selected=sum(v[a]!=v[b] for _,v,*_ in rows),
+                      triggered=int((~quiet).sum()),normal=filtered['n'],
+                      joint_mismatch=int((actual!=z[b].argmax(-1)).sum()),
+                      stay_mean=filtered['stay_mean'],stay_max=filtered['stay_max'],
+                      quiet=float((z[a][quiet]-z[b][quiet]).abs().max()) if quiet.any() else None)
+        return result
+
+    return {**{k:pair('parent',k) for k in NAMES[3:]},'paired':pair(*NAMES[-2:])}
+
+
+# 核對同一條路線上第幾個連續觸發幀改選，斷段、新事件和未觸發幀都歸零。
+def streak(rows,name):
+    seen=[0]*4
+    changed=[0]*4
+    run=switches=longest=0
+    for _,votes,info,*_ in rows:
+        if info.reset or info.raw is None:
+            run=switches=0
+        if info.raw is None:
+            continue
+        slot=min(3,run)
+        seen[slot]+=1
+        run+=1
+        diff=votes[name]!=votes['parent']
+        changed[slot]+=int(diff)
+        switches=switches+1 if diff else 0
+        longest=max(longest,switches)
+    return dict(seen=seen,changed=changed,longest=longest)
+
+
+# 僅讀封存動作與逐局分數，為每個參照補齊勝、負、平和首個分歧。
+def comparisons(locked,result):
+    games=locked['games']
+    if (digest(locked)!=result['proof'] or not games or len(games)!=result['n']
+            or len({g['source'] for g in games})!=len(games)):
+        raise ValueError('對照來源或局數不符')
+    rows=[]
+    for game,counts in zip(games,result['details'],strict=True):
+        actions=game['actions']
+        for k in (*REFS,'v7_child'):
+            if not actions[k] or len(actions[k])!=counts[k]['steps']:
+                raise ValueError('版本動作長度不符')
+        child=counts['v7_child']
+        refs={k:dict(delta=child['arrived']-counts[k]['arrived'],reason=counts[k]['reason'],
+                     first=first_difference(actions['v7_child'],actions[k])) for k in REFS}
+        rows.append(dict(source=game['source'],reason=child['reason'],step_ms=game['step_ms'],refs=refs))
+    return rows
+
+
+# 逐一指出贏過哪一版，從同一起點找第一個歧異並檢查全局代步。
+def gain(c,games,counts):
+    child=games['v7_child']
+    beaten=[k for k in REFS if not counts[k]['arrived']]
+    if not beaten or not counts['v7_child']['arrived']:
+        return None
+    evidence=x.prefixes(c,child)
+    nav=counts['v7_child']['navigation']
+    first={}
+    for k in beaten:
+        for i,(a,b) in enumerate(zip(child.rows,games[k].rows)):
+            if a.action!=b.action:
+                first[k]=dict(step=i,relative=a.obs[2:4],other=b.action,child=a.action,control=a.control,
+                              mask=a.obs[0],triggered=evidence[i].phi is not None)
+                break
+    own=len(first)==len(beaten) and all(autonomous(nav,r['triggered'],r['control']=='policy')
+                                        for r in first.values())
+    return dict(source=s.source(c),family=c.family,beaten=beaten,navigation=nav,first=first,autonomous=own)
+
+
+# 分母保留逾時、接管與未支援，局數和同一局的重複次數分開。
+def group(rows):
+    models={}
+    for name in NAMES:
+        games=[r[name] for r in rows]
+        totals={k:sum(r[k] for r in games) for k in games[0] if k!='reason'}
+        totals['reasons']=dict(Counter(r['reason'] for r in games))
+        totals['fallback']=totals['navigation']/totals['eligible'] if totals['eligible'] else None
+        models[name]=totals
+    return dict(n=len(rows),models=models)
+
+
+# 按相同局配對重抽，回傳全體與分族結果、最差退步及代步界線。
+def summarize(cases,rows):
+    total=group(rows)
+    families={f:group([r for c,r in zip(cases,rows,strict=True) if c.family==f])
+              for f in sorted({c.family for c in cases})}
+    buckets=[total,*families.values()]
+    paired={}
+    for k in REFS:
+        diffs=[r['v7_child']['arrived']-r[k]['arrived'] for r in rows]
+        paired[k]=dict(delta=sum(diffs)/len(diffs),ci95=list(exam.interval(diffs)),
+                       gained=diffs.count(1),lost=diffs.count(-1))
+    return dict(n=len(rows),total=total['models'],families=families,paired=paired,details=rows,
+                worst=min((g['models']['v7_child']['arrived']-g['models'][k]['arrived'])/g['n']
+                          for g in buckets for k in REFS),
+                fallback=max(r['fallback'] if r['fallback'] is not None else 1.
+                             for g in buckets for r in g['models'].values()),
+                violations=sum(r['violations'] for r in total['models'].values()))
+
+
+# 封存後才核對每條軌跡與同觀察建議，另查實扣路徑分布與決策耗時。
+def replay(cases,nets,locked,*,seeds=None):
+    if (not cases or cases[0].split not in ('regression','held','smoke') or
+            cases!=s.batch(cases[0].split,seeds) or set(locked)!={'versions','games'} or
+            locked['versions']!=versions(nets) or len(locked['games'])!=len(cases)):
+        raise ValueError('封存來源、版本或分母不符')
+    details,gains,common,pauses=[],[],[],[]
+    times={k:[] for k in NAMES}
+    actual={k:[] for k in METERED}
+    sequences=[]
+    for c,saved in zip(cases,locked['games'],strict=True):
+        pred,games,observations=forecast(c,nets,times)
+        if digest(pred)!=digest(saved):
+            raise ValueError('重演有差異')
+        common.extend(observations)
+        runs={}
+        for k in METERED:
+            observed=shadow(c,games[k],nets,k)
+            actual[k].extend(observed)
+            runs[k]=streak(observed,k)
+        sequences.append(runs)
+        counts={k:prior.grade(e) for k,e in games.items()}
+        events={k:p.episodes(c,e) for k,e in games.items()}
+        for k,r in counts.items():
+            r.update(p.counts(events[k]),loop_games=int(r['loop']>0),
+                     loop_timeout=int(r['loop']>0 and r['reason']=='timeout'))
+        if c.supported and c.manual<0 and (not counts['fixed']['arrived'] or counts['fixed']['steps']>=112):
+            raise ValueError('參考導航無法提早完成')
+        gained=gain(c,games,counts)
+        if gained:
+            gains.append(gained)
+        details.append(counts)
+        pauses.append(events)
+    if versions(nets)!=locked['versions']:
+        raise ValueError('重演中版本變動')
+    out=summarize(cases,details)
+    out.update(proof=digest(locked),gains=gains,drift=drift(common),pauses=pauses,
+               outcomes={k:outcomes(details,k) for k in NAMES},
+               actual={k:drift(r) for k,r in actual.items()},
+               recovery={k:dict(samples=len(times[k]),p99_ms=exam.p99(times[k]) if times[k] else None)
+                         for k in NAMES[3:]})
+    out['comparisons']=comparisons(locked,out)
+    out['streaks']=dict(common={k:streak(common,k) for k in NAMES[3:]},
+                        actual={k:streak(r,k) for k,r in actual.items()},games=sequences)
+    out['followed']=sum(r['v7_child']['arrived'] and not r['v7_child']['navigation']
+                        and sum(seq['v7_child']['changed'][1:3])>0
+                        for seq,r in zip(sequences,details,strict=True))
+    return out
+
+
+# 輪替每族全部可操作起點。首筆獨立、預熱十次，整體用六百個原始樣本計算。
+@torch.no_grad()
+def timing(cases,nets):
+    versions(nets)
+    groups={}
+    for c in cases:
+        group=groups.setdefault(c.family,[])
+        obs=m.World(c).observe_local()
+        if not obs[-1]:
+            group.append((s.source(c),obs))
+    if len(groups)!=6 or not all(groups.values()):
+        raise ValueError('圖族缺少可操作起點')
+    measured={k:[] for k in NAMES}
+    families={}
+    for family,group in groups.items():
+        models={}
+        for k in NAMES:
+            times=[]
+            for i in range(111):
+                obs=group[i%len(group)][1]
+                start=perf_counter_ns()
+                info=x.History().before(obs,False)
+                x.choose(nets[k],obs,None,info,x.Meter(),k)
+                times.append((perf_counter_ns()-start)/1e6)
+            warm=times[11:]
+            measured[k].extend(warm)
+            models[k]=dict(first_ms=times[0],p99_ms=exam.p99(warm),samples=len(warm),warmup=10)
+        families[family]=dict(sources=[key for key,_ in group],models=models)
+    first=next(iter(families.values()))['models']
+    total={k:dict(first_ms=first[k]['first_ms'],p99_ms=exam.p99(v),samples=len(v),warmup=60)
+           for k,v in measured.items()}
+    return dict(families=families,total=total)
